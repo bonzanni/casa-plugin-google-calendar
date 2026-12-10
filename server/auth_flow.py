@@ -50,7 +50,7 @@ STAGE_VERIFY_LIMIT_S = 300.0
 
 RETRY_TEXT = "Google could not verify that sign-in yet. Try again in a few minutes."
 DROPPED_TEXT = "Google could not verify an earlier sign-in within five minutes, so it was dropped."
-OLD_SIGN_IN_TEXT = ("A sign-in result from before Google Calendar was erased was discarded. "
+OLD_SIGN_IN_TEXT = ("A sign-in result that may date from before Google Calendar was erased was discarded. "
                     "Run setup_google_calendar to see whether anything is needed.")
 WRONG_ACCOUNT_TEXT = ("That sign-in was made by {account}, but this plugin is configured for {configured}, "
                       "so it was not connected. Run setup_google_calendar and sign in with the configured account.")
@@ -146,7 +146,7 @@ MINT_META = {"kind": "google-calendar-oauth", "v": 1}     # start() adds "epoch"
 
 def attempt_epoch(rec: dict) -> int:
     """The sign-in epoch a link was minted in: `rec["meta"]["epoch"]` when it
-    is an int, else 0 (a link from before the epoch was stamped)."""
+    is an int, else 0 (the record does not say which epoch)."""
     meta = rec.get("meta")
     if isinstance(meta, dict) and type(meta.get("epoch")) is int:
         return meta["epoch"]
@@ -553,9 +553,11 @@ def _locked_pass(auth, cb, *, revoke) -> dict:
             continue
 
         if attempt_epoch(rec) != auth.store.epoch():
-            # A link from before an erase. Its code is never exchanged, also
-            # when a collector picked the result up before the erase and the
-            # code sits, still usable, in casa's journal.
+            # A link from before an erase, or one whose record does not say
+            # which epoch it was minted in (it reads as 0, so after an erase it
+            # cannot be told from an old one). Its code is never exchanged,
+            # also when a collector picked the result up before the erase and
+            # the code sits, still usable, in casa's journal.
             cb.ack(h)
             _add(out, OLD_SIGN_IN_TEXT)
             continue

@@ -374,6 +374,15 @@ def test_an_epoch_file_without_an_integer_cannot_be_read(tmp_path):
         store(tmp_path).epoch()
 
 
+def test_an_epoch_file_that_cannot_be_read_is_not_epoch_zero(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    s.bump_epoch()
+    refuse(monkeypatch, EPOCH_NAME)
+    with pytest.raises(SignInUnreadable) as info:
+        s.epoch()
+    assert str(info.value) == READ_FAULT_TEXT
+
+
 def test_stage_stamps_the_epoch_and_promote_keeps_it(tmp_path):
     s = store(tmp_path)
     s.bump_epoch()

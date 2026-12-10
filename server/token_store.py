@@ -410,12 +410,12 @@ class TokenStore:
     # the bug this file exists to prevent.
     #
     # There is no acknowledgement on this tool surface: returning a sentence
-    # from gmail_auth_collect is not evidence that the response reached the
-    # agent, and neither is a later pass — casa's nudge carries a six-dispatch
-    # budget, so a retried collect in the SAME process is ordinary behaviour,
-    # not a signal that the previous one landed. Nothing observable here can
-    # confirm delivery, so nothing here pretends to. Instead each notice
-    # carries a durable count of how many times it has been OFFERED:
+    # from google_calendar_auth_collect is not evidence that the response
+    # reached the agent, and neither is a later pass — casa's nudge carries a
+    # six-dispatch budget, so a retried collect in the SAME process is ordinary
+    # behaviour, not a signal that the previous one landed. Nothing observable
+    # here can confirm delivery, so nothing here pretends to. Instead each
+    # notice carries a durable count of how many times it has been OFFERED:
     #
     #   peek_notices()           returns everything under the limit, removing
     #                            and counting nothing

@@ -1289,14 +1289,14 @@ def test_a_stage_with_a_verdict_is_finished_and_not_decided_again(world):
     assert world.cb.acked == ["flow-1"] and world.store.load_staged() is None
 
 
-@pytest.mark.parametrize("age", [299, 300, 301])
+@pytest.mark.parametrize("age", [STAGE_VERIFY_LIMIT_S - 1, STAGE_VERIFY_LIMIT_S, STAGE_VERIFY_LIMIT_S + 1])
 def test_a_stage_google_cannot_verify_is_dropped_after_the_limit(world, monkeypatch, age):
     monkeypatch.setattr(time, "time", lambda: 1_000_000.0)                    # the clock stands still
     world.google.retryable = {"rt-staged"}
     world.stage(age=age)
     world.attempt("h2", token="rt-B")
     out = collect(world)
-    if age < 301:
+    if age <= STAGE_VERIFY_LIMIT_S:
         assert out["status"] == "retry_later" and RETRY_TEXT in out["messages"] and world.exchange.calls == []
         assert world.store.load_staged().refresh_token == "rt-staged" and world.cb.acked == [] and world.withdrawn() == []
     else:                                                    # dropped, and the later result proceeds
