@@ -52,8 +52,9 @@ RETRY_TEXT = "Google could not verify that sign-in yet. Try again in a few minut
 DROPPED_TEXT = "Google could not verify an earlier sign-in within five minutes, so it was dropped."
 OLD_SIGN_IN_TEXT = ("A sign-in result that may date from before Google Calendar was erased was discarded. "
                     "Run setup_google_calendar to see whether anything is needed.")
-WRONG_ACCOUNT_TEXT = ("That sign-in was made by {account}, but this plugin is configured for {configured}, "
-                      "so it was not connected. Run setup_google_calendar and sign in with the configured account.")
+WRONG_ACCOUNT_TEXT = ("That sign-in was made by {account}, but this plugin was configured for {configured} "
+                      "when it was checked, so it was not connected. Run setup_google_calendar and sign in with "
+                      "the configured account.")
 NO_ACCOUNT_TEXT = ("Google did not say which account signed in, so it was not connected. "
                    "Run setup_google_calendar and sign in with the configured account.")
 
