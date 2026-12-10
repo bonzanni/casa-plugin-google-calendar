@@ -25,6 +25,7 @@ from google_mcp import GoogleMcp, GoogleWriteUnconfirmed
 from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_NONE, RESPONSES, WITH_CREATE, WITH_UPDATE,
                           access_role, annotate, annotate_event, calendars, create_arguments,
                           delete_arguments, entry, events_in, omitted_guests, update_arguments)
+from rules import Refusal, no_guests, operator_organises, own_calendar, series_scope, tapped_kind
 from token_store import SignInUnreadable
 import casa_broker
 
@@ -818,6 +819,12 @@ def _with_described(google_tool: str):
     return decorate
 
 
+def _extra(arguments: dict) -> dict:
+    """Every `with_` argument given (not None), under Google's name: the prefix taken off, the value unchanged."""
+    return {name.removeprefix("with_"): value for name, value in arguments.items()
+            if name.startswith("with_") and value is not None}
+
+
 @_tool
 @_with_described("create_event")
 async def create_event(
@@ -842,7 +849,13 @@ async def create_event(
         with_eventType: Annotated[Literal["DEFAULT", "WORKING_LOCATION"] | None, Field(description=D_EVENT_TYPE)] = None,
         with_workingLocationProperties: dict | None = None) -> str:
     """Make an entry without guests on a calendar the user owns or manages; nobody is told. An entry with guests is send_invitation."""
-    raise NotImplementedError("Task 10")
+    extra = _extra(locals())
+    _require_auth()
+    calendar = await _calendar(calendarId)
+    own_calendar(calendar)
+    return await _written("create_event", create_arguments(
+        calendar_id=calendar.id, title=title, start=start, end=end, description=description, location=location,
+        repeat=repeat, extra=extra, notify=NOTIFY_NONE), calendar=calendar, before=None, told="nobody")
 
 
 @_tool
@@ -870,7 +883,23 @@ async def update_event(
     ("Change an entry without guests on a calendar the user owns or manages; nobody is told."
      " One date of a series is given by that occurrence's ID. An entry with guests, adding a first guest to an "
      "own entry, and a whole series are change_meeting; removing a meeting or a whole series is cancel_meeting.")
-    raise NotImplementedError("Task 10")
+    extra = _extra(locals())
+    changes = {key: value for key, value in (("title", change_title), ("description", change_description),
+                                             ("location", change_location)) if value is not None}
+    changes |= {key: value for key, value in (("start", change_start), ("end", change_end)) if value != ""}
+    changes_time = bool(change_start or change_end) or with_timeZone is not None or with_allDay is True
+    if not changes and not extra:
+        raise Refusal("Nothing to change: give a change_ value or a with_ option.")
+    _require_auth()
+    now, calendar, event = await _read(calendarId, eventId)
+    own_calendar(calendar)
+    operator_organises(now)
+    series_scope(now, whole_series=False, how=f'use change_meeting with the action "{A_CHANGE_SERIES}"')
+    no_guests(now, instead="change_meeting")
+    tapped_kind(now.kind, changes_time=changes_time)
+    return await _written("update_event", update_arguments(
+        calendar_id=calendar.id, event_id=eventId, changes=changes, extra=extra, notify=NOTIFY_NONE),
+        calendar=calendar, before=event, told="nobody")
 
 
 @_tool
@@ -880,7 +909,14 @@ async def delete_event(
     ("Remove an entry without guests from a calendar the user owns or manages; nobody is told."
      " One date of a series is given by that occurrence's ID. An entry with guests, adding a first guest to an "
      "own entry, and a whole series are change_meeting; removing a meeting or a whole series is cancel_meeting.")
-    raise NotImplementedError("Task 10")
+    _require_auth()
+    now, calendar, event = await _read(calendarId, eventId)
+    own_calendar(calendar)
+    operator_organises(now)
+    series_scope(now, whole_series=False, how=f'use cancel_meeting with the action "{A_CANCEL_SERIES}"')
+    no_guests(now, instead="cancel_meeting")
+    return await _written("delete_event", delete_arguments(calendar_id=calendar.id, event_id=eventId, notify=NOTIFY_NONE),
+                          calendar=calendar, before=event, told="nobody")
 
 
 @_tool
