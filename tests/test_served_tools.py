@@ -3,6 +3,7 @@ values, and the arguments the SDK lets through."""
 import json
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 import server
@@ -17,6 +18,25 @@ SEVENTEEN = {"setup_google_calendar", "google_calendar_auth_collect", "erase_goo
 
 def test_seventeen_tools_are_served():
     assert {t.name for t in run(server.mcp.list_tools)} == SEVENTEEN
+
+
+def test_an_argument_a_tool_does_not_declare_is_refused_before_google_is_asked(fake):
+    """Casa's tap card shows every argument of the call. One the tool does not
+    declare was shown there and then dropped: the operator approved
+    notificationLevel NONE and Google was sent ALL."""
+    meeting = dict(action=server.A_SEND, title="Budget review", start=START, end=LATER, guests=["jo@example.org"])
+    with pytest.raises(ToolError, match="notificationLevel"):
+        run(server.mcp.call_tool, name="send_invitation", arguments={**meeting, "notificationLevel": "NONE"})
+    assert fake.writes == [] and fake.calls == []
+    run(server.mcp.call_tool, name="send_invitation", arguments=meeting)     # the same call without it goes through
+    assert [c.tool for c in fake.writes] == ["create_event"]
+
+
+@pytest.mark.parametrize("tool", sorted(SEVENTEEN))
+def test_every_served_schema_says_no_other_argument_is_taken(tool):
+    assert served_schema(tool)["additionalProperties"] is False
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        validated(tool, not_declared=1)
 
 
 def test_optional_text_arrives_as_written():

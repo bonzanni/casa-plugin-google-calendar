@@ -7,7 +7,7 @@ import sys
 import time
 from typing import Annotated, Literal
 
-from pydantic import Field, WrapValidator
+from pydantic import ConfigDict, Field, WrapValidator
 from pydantic.fields import FieldInfo
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -59,6 +59,9 @@ def _tool(fn):
     casa_broker reads the call's id from it while `fn` runs.
 
     Output stays unstructured, the text-only result Casa reads.
+
+    A call with an argument `fn` does not declare is refused, and the served
+    schema says so (`_refuse_undeclared`).
     """
     @functools.wraps(fn)
     async def call(ctx: Context, **kwargs):
@@ -77,7 +80,29 @@ def _tool(fn):
         inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)])
     call.__annotations__ = {**fn.__annotations__, "ctx": Context}
     mcp.tool(structured_output=False)(call)
+    _refuse_undeclared(mcp._tool_manager.get_tool(fn.__name__))
     return fn
+
+
+def _refuse_undeclared(tool) -> None:
+    """Make the registered `tool` refuse an argument its signature does not
+    declare, and publish that in its input schema.
+
+    The SDK's argument model ignores such an argument: the call passes, the
+    tool never sees it, and nothing says so. Casa's tap card shows the call's
+    arguments as they were sent, so the operator would approve a value that
+    was then dropped (a `notificationLevel` of NONE on send_invitation, with
+    Google told ALL).
+
+    The SDK has no setting for this, and server/vendor is not edited: the
+    tool's argument model is replaced by a subclass of itself with pydantic's
+    `extra="forbid"` (the SDK reads `arg_model` on every call), and the schema
+    is the subclass's, which carries `"additionalProperties": false`.
+    """
+    model = tool.fn_metadata.arg_model
+    strict = type(model.__name__, (model,), {"model_config": ConfigDict(extra="forbid")})
+    tool.fn_metadata.arg_model = strict
+    tool.parameters = strict.model_json_schema(by_alias=True)
 
 
 def _google_described(fn):

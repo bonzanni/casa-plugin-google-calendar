@@ -22,9 +22,11 @@ Two kinds, one walk over the data directory:
   never offered to Google: its ``invalid_token`` would prove nothing about the
   real grant.
 * ``erase_google_calendar_data`` (``casa.eraseDataOnlyTool``) deletes
-  everything EXCEPT the sign-in: the token store's files, the withdrawal set
-  and the epoch, so a reinstall carries on without authorizing again. It
-  raises no epoch and asks Google nothing.
+  everything EXCEPT the sign-in files: the token store's files, the
+  withdrawal set and the epoch. It raises no epoch and asks Google nothing,
+  so what it keeps is exactly as usable afterwards as it was before: a
+  sign-in an earlier full erase put out of use (the epoch raised, the revoke
+  not confirmed) stays out of use.
 
 Both kinds leave the collect lock: it is empty, and other server processes may
 be holding or waiting on it. Neither deletes the epoch: an epoch that went
@@ -64,7 +66,7 @@ SIGN_IN_FILES = frozenset({ACTIVE_NAME, STAGED_NAME, NOTICE_NAME})
 _APPS = f"Google lists the apps with access to the account at {PERMISSIONS_PAGE}."
 _DONE = "Google confirmed the sign-in was withdrawn; it can take a few minutes to take effect everywhere."
 _NOTHING = "There was no stored sign-in to withdraw."
-_KEPT = "The Google Calendar sign-in is kept, so a reinstall stays connected; the plugin stores nothing else."
+_KEPT = "The Google Calendar sign-in files are kept; the plugin stores nothing else."
 
 
 def _remove(path: Path) -> None:

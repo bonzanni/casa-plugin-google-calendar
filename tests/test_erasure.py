@@ -224,6 +224,15 @@ def test_the_data_only_erase_keeps_the_sign_in_the_set_and_the_epoch(world):
     assert world.store.load_staged().refresh_token == "rt-S" and not (world.store.dir / ".oauth_token.staged.json.tmp").exists()
 
 
+def test_the_data_only_erase_says_what_it_kept_and_promises_no_connection(world):
+    world.connect("rt-A")
+    world.revoke.fails = {"rt-A"}
+    assert erase(world)["erasure"] == "incomplete"                   # the epoch is raised, the token Google did not confirm is kept
+    out = erase(world, keep_sign_in=True)
+    assert out["erasure"] == "complete" and (world.store.dir / ACTIVE_NAME).exists() and world.store.load_active() is None
+    assert "sign-in files are kept" in out["report"] and "connected" not in out["report"]
+
+
 def test_the_data_only_erase_keeps_a_withdrawal_set_that_is_the_only_record_of_a_token(world):
     world.revoke.result = "failed"
     world.attempt("h1", token="rt-J", account=JO)
