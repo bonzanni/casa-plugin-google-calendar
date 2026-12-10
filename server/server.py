@@ -1176,8 +1176,8 @@ def erase_google_calendar() -> str:
 
 @_tool
 def erase_google_calendar_data() -> str:
-    ("Erase this plugin's data but keep the Google Calendar sign-in, so a reinstall stays connected. Run by Casa "
-     "at uninstall; takes no arguments.")
+    ("Erase this plugin's data but keep the Google Calendar sign-in files. Run by Casa at uninstall; takes no "
+     "arguments.")
     return _ok(erasure.erase(_auth.store, keep_sign_in=True))
 
 

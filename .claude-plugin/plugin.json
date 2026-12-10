@@ -80,7 +80,7 @@
       },
       {
         "name": "erase_google_calendar_data",
-        "summary": "Keeps the Google Calendar sign-in, so a reinstall stays connected. The plugin stores nothing else."
+        "summary": "Keeps the Google Calendar sign-in files. The plugin stores nothing else."
       }
     ],
     "resultContract": {
