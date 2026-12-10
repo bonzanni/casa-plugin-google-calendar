@@ -16,7 +16,7 @@ def test_manifest_declares_the_callback_and_no_stale_protected_tool():
     assert manifest["version"] == "0.1.0"
 
 
-# ── v0.7.0: casa.resultContract — Casa >= 0.290.0 refuses undeclared tools ──
+# ── casa.resultContract — Casa >= 0.290.0 refuses undeclared tools ──
 
 def _registered_tool_names():
     import asyncio
@@ -33,10 +33,10 @@ def test_manifest_result_contract_has_exactly_version_and_tools():
     assert contract["version"] == 1
 
 
-def test_manifest_result_contract_covers_exactly_the_non_setup_tools():
+def test_manifest_result_contract_covers_exactly_the_served_tools():
     """`tools` is exhaustive: a served tool absent from it is refused before
-    it runs, silently from the plugin's point of view. The setup tool is
-    exempt and is deliberately not listed."""
+    it runs, silently from the plugin's point of view. The declaration lists
+    every served tool, the setup tool included."""
     manifest = _manifest()
     declared = set(manifest["casa"]["resultContract"]["tools"])
     served = _registered_tool_names()
@@ -116,7 +116,6 @@ def test_manifest_result_contract_entries_are_safe_except_setup():
                if name != "setup_google_calendar")
 
 
-
 def test_every_protected_tool_is_a_served_tool():
     names = [t["name"] for t in _manifest()["casa"]["protectedTools"]]
     assert set(names) <= _registered_tool_names()
@@ -129,9 +128,9 @@ _CASA_SETUP_TOOL_RE = re.compile(r"^setup_[a-z0-9_]{1,64}$")
 
 
 def test_manifest_declares_the_setup_tool_casa_auto_runs():
-    """v0.5.0 shipped casa.callbacks but no casa.setupTool, so casa opened a
-    setup episode, found nothing to dispatch ("No setup tool shipped — nothing
-    to hand back") and the operator had to ask for authorization by hand."""
+    """Without casa.setupTool, casa opens a setup episode with nothing to
+    dispatch ("No setup tool shipped — nothing to hand back") and the operator
+    has to ask for authorization by hand."""
     manifest = _manifest()
     name = manifest["casa"]["setupTool"]
     # Grammar FIRST: a name that fails it is a hard StoreError blocking
