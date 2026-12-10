@@ -19,13 +19,14 @@ from auth_flow import collect_pass as _flow_collect
 from auth_flow import start as _flow_start
 from auth_flow import recover as _flow_recover
 from casa_callback import CallbackUnavailable, CasaCallback
-from entries import Calendar, Entry
+from entries import Calendar, Entry, address, own_addresses
 from google_args import ARGUMENTS as GOOGLE_ARGUMENTS
 from google_mcp import GoogleMcp, GoogleWriteUnconfirmed
-from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_NONE, RESPONSES, WITH_CREATE, WITH_UPDATE,
+from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_ALL, NOTIFY_NONE, RESPONSES, WITH_CREATE, WITH_UPDATE,
                           access_role, annotate, annotate_event, calendars, create_arguments,
-                          delete_arguments, entry, events_in, omitted_guests, update_arguments)
-from rules import Refusal, no_guests, operator_organises, own_calendar, series_scope, tapped_kind
+                          delete_arguments, entry, events_in, omitted_guests, respond_arguments, update_arguments)
+from rules import (Changed, Refusal, answerable, no_guests, operator_organises, own_calendar, same_entry,
+                   series_scope, tapped_kind)
 from token_store import SignInUnreadable
 import casa_broker
 
@@ -739,6 +740,12 @@ async def _written(tool: str, arguments: dict, *, calendar: Calendar, before: di
                          whole_series=True if whole_series else None)
 
 
+def _changed_result(exc: Changed, event: dict, calendar: Calendar) -> str:
+    """The entry is not what was read: nothing written, the entry as it is now."""
+    return _entry_result("changed", before=annotate_event(event, calendar, _auth.subject_email),
+                         message=str(exc) + " Ask again with what it is now; the user gets a new card.")
+
+
 
 # ── The writing tools and the erase tools, as served ──────────────────────
 #
@@ -945,7 +952,18 @@ async def send_invitation(
         with_visibility: OptText = None) -> str:
     ("Make an entry with guests; Google sends them its invitation unless quiet is set. Google adds a Google Meet "
      'link to it. action: write exactly "Send invitation". Protected: the user approves each call with a tap.')
-    raise NotImplementedError("Task 11")
+    extra = _extra(locals())
+    _require_auth()
+    operator = _auth.subject_email
+    calendar = await _calendar(calendarId)
+    own_calendar(calendar)
+    invited = [address(g) for g in guests]
+    others = bool(set(invited) - own_addresses(operator, calendar))
+    notify = NOTIFY_NONE if quiet or not others else NOTIFY_ALL
+    told = "nobody" if not others else "nobody by mail" if quiet else "guests"
+    return await _written("create_event", create_arguments(
+        calendar_id=calendar.id, title=title, start=start, end=end, description=description, location=location,
+        guests=invited, repeat=repeat, extra=extra, notify=notify), calendar=calendar, before=None, told=told)
 
 
 @_tool
@@ -985,7 +1003,36 @@ async def change_meeting(
      "series. Before moving an Out of office or Focus time entry, name the meetings in its new time to the user "
      "and say Google may decline them. Out of office takes no notes or place. Protected: the user approves each "
      "call with a tap.")
-    raise NotImplementedError("Task 11")
+    extra = _extra(locals())
+    changes = ({k: v for k, v in (("title", change_title), ("description", change_description),
+                                  ("location", change_location)) if v is not None}
+               | {k: v for k, v in (("start", change_start), ("end", change_end)) if v})
+    if not changes and not add_guests and not drop_guests and not extra:
+        raise Refusal("Nothing to change: give a change_ value, a guest to add or drop, or a with_ option.")
+    _require_auth()
+    operator = _auth.subject_email
+    now, calendar, event = await _read(calendarId, eventId)
+    own_calendar(calendar)
+    operator_organises(now)
+    series_scope(now, whole_series=action == A_CHANGE_SERIES, how=f'use the action "{A_CHANGE_SERIES}"')
+    added = [address(a) for a in add_guests or []]
+    dropped = [address(d) for d in drop_guests or []]
+    own = own_addresses(operator, calendar)
+    try:
+        same_entry(now, start=current_start, title=current_title, guests=current_guests, own=own)
+    except Changed as exc:
+        return _changed_result(exc, event, calendar)
+    # a whole-series action reaches dates changed separately, whose guests were not read (C4): mail unless quiet
+    others = bool(now.guests or (set(added) - own) or now.is_series)
+    notify = NOTIFY_NONE if quiet or not others else NOTIFY_ALL
+    moves = bool(change_start or change_end) or with_timeZone is not None or with_allDay is True
+    if not others and moves and now.kind in ("out_of_office", "focus_time"):
+        told = "nobody by mail; Google may decline meetings in this time"
+    else:
+        told = "nobody" if not others else "nobody by mail" if quiet else "guests"
+    return await _written("update_event", update_arguments(
+        calendar_id=calendar.id, event_id=now.event_id, changes=changes, add_guests=added, drop_guests=dropped,
+        extra=extra, notify=notify), calendar=calendar, before=event, told=told, whole_series=now.is_series)
 
 
 @_tool
@@ -1003,7 +1050,23 @@ async def cancel_meeting(
      'series. action: "Cancel meeting" for one meeting or one date; "Cancel whole series, including dates '
      'changed separately and their guests", with the series\' own ID, for every date of a series. Protected: '
      "the user approves each call with a tap.")
-    raise NotImplementedError("Task 11")
+    _require_auth()
+    operator = _auth.subject_email
+    now, calendar, event = await _read(calendarId, eventId)
+    own_calendar(calendar)
+    operator_organises(now)
+    series_scope(now, whole_series=action == A_CANCEL_SERIES, how=f'use the action "{A_CANCEL_SERIES}"')
+    try:
+        same_entry(now, start=current_start, title=current_title, guests=current_guests,
+                   own=own_addresses(operator, calendar))
+    except Changed as exc:
+        return _changed_result(exc, event, calendar)
+    # a whole-series action reaches dates changed separately, whose guests were not read (C4): mail unless quiet
+    others = bool(now.guests or now.is_series)
+    notify = NOTIFY_NONE if quiet or not others else NOTIFY_ALL
+    told = "nobody" if not others else "nobody by mail" if quiet else "guests"
+    return await _written("delete_event", delete_arguments(calendar_id=calendar.id, event_id=now.event_id, notify=notify),
+                          calendar=calendar, before=event, told=told, whole_series=now.is_series)
 
 
 @_tool
@@ -1019,7 +1082,19 @@ async def respond_to_event(
         quiet: Annotated[bool, Field(description=D_QUIET)] = False) -> str:
     ("Answer an invitation somebody else organises: accept, decline or maybe; a note goes to the organiser with "
      "the answer. Protected: the user approves each call with a tap.")
-    raise NotImplementedError("Task 11")
+    _require_auth()
+    now, calendar, event = await _read(calendarId, eventId)
+    own_calendar(calendar)
+    series_scope(now, whole_series=whole_series)
+    answerable(now)
+    try:
+        same_entry(now, start=current_start, title=current_title, organiser=current_organiser)
+    except Changed as exc:
+        return _changed_result(exc, event, calendar)
+    return await _written("respond_to_event", respond_arguments(
+        calendar_id=calendar.id, event_id=now.event_id, response=response, note=note,
+        notify=NOTIFY_NONE if quiet else None),
+        calendar=calendar, before=event, told="nobody by mail" if quiet else "organiser", whole_series=now.is_series)
 
 
 @_tool
@@ -1040,7 +1115,16 @@ async def block_time(
      "change_meeting. Google shows Out of office as declining new and existing meetings, yet in a test an "
      "existing meeting inside the block was not declined, and these tools can neither set nor read that mode. "
      "Out of office takes no notes or place. Protected: the user approves each call with a tap.")
-    raise NotImplementedError("Task 11")
+    _require_auth()
+    calendar = await _calendar("")
+    own_calendar(calendar)
+    extra = {"eventType": BLOCK_TYPES[kind]}
+    if with_timeZone is not None:
+        extra["timeZone"] = with_timeZone
+    return await _written("create_event", create_arguments(
+        calendar_id=calendar.id, title=title or kind, start=start, end=end, description=description,
+        location=location, extra=extra, notify=NOTIFY_NONE),
+        calendar=calendar, before=None, told="nobody by mail; Google may decline meetings in this time")
 
 
 @_tool

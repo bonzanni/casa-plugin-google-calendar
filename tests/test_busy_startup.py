@@ -28,7 +28,7 @@ import pytest
 import server
 from auth import SCOPES
 from google_shape import annotate
-from helpers import CAL, GOOGLE_URL, OP, READ_CALLS, load, run
+from helpers import CAL, GOOGLE_URL, IDS, LATER, OP, READ_CALLS, START, STARTS, TITLES, load, run
 from token_store import ACTIVE_NAME, READ_FAULT_TEXT, SignInUnreadable
 
 SUBJECT = OP
@@ -408,7 +408,17 @@ def test_setup_mints_nothing_while_another_process_may_be_finishing_a_sign_in(
 
 # ── The per-call check: a process in service follows the stored sign-in ────
 
-PER_CALL = dict(READ_CALLS)       # each tool that reaches Google, with valid arguments; Task 11 adds the eight writes
+PER_CALL = {**READ_CALLS,       # each tool that reaches Google, with valid arguments
+    "create_event": dict(title="Dentist", start=START, end=LATER), "update_event": dict(eventId=IDS["timed"], change_title="Dentist"),
+    "delete_event": dict(eventId=IDS["timed"]),
+    "send_invitation": dict(action=server.A_SEND, title="Budget review", start=START, end=LATER, guests=["jo@example.org"]),
+    "change_meeting": dict(action=server.A_CHANGE, eventId=IDS["timed"], current_title=TITLES["timed"], current_start=STARTS["timed"],
+                           current_guests=[], change_title="Dentist"),
+    "cancel_meeting": dict(action=server.A_CANCEL, eventId=IDS["timed"], current_title=TITLES["timed"], current_start=STARTS["timed"],
+                           current_guests=[]),
+    "respond_to_event": dict(response="accept", eventId=IDS["invitation"], current_title=TITLES["invitation"],
+                             current_start=STARTS["invitation"], current_organiser="jo@example.org"),
+    "block_time": dict(action=server.A_BLOCK, kind="Focus time", start=START, end=LATER)}
 
 
 @pytest.mark.parametrize("tool", list(PER_CALL))
