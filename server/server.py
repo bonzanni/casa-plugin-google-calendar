@@ -29,6 +29,7 @@ from rules import (Changed, Refusal, answerable, no_guests, operator_organises, 
                    series_scope, tapped_kind)
 from token_store import SignInUnreadable
 import casa_broker
+import erasure
 
 PLUGIN_DATA = os.environ.get("CLAUDE_PLUGIN_DATA", "/tmp/google-calendar-plugin-data")
 PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or str(
@@ -1127,18 +1128,32 @@ async def block_time(
         calendar=calendar, before=None, told="nobody by mail; Google may decline meetings in this time")
 
 
+def _leave_service() -> None:
+    """Out of service, in memory only: the Google client, the live credential
+    and the calendar list read with it. The full erase runs this once Google
+    has answered and just before it deletes the files, so a busy lock or an
+    epoch that could not be raised leaves the server in service."""
+    global _google, _authenticated, _calendar_list
+    _google = None
+    _authenticated = False
+    _calendar_list = None
+    _auth.deactivate()
+
+
 @_tool
 def erase_google_calendar() -> str:
     ("Erase everything this plugin holds: withdraws Google Calendar's access at Google and deletes the stored "
      "sign-in. Run by Casa at uninstall; takes no arguments.")
-    raise NotImplementedError("Task 12")
+    # Nothing is read from the store after the erase: an unreadable sign-in
+    # file would turn the erase's own report into a read fault.
+    return _ok(erasure.erase(_auth.store, keep_sign_in=False, before_delete=_leave_service))
 
 
 @_tool
 def erase_google_calendar_data() -> str:
     ("Erase this plugin's data but keep the Google Calendar sign-in, so a reinstall stays connected. Run by Casa "
      "at uninstall; takes no arguments.")
-    raise NotImplementedError("Task 12")
+    return _ok(erasure.erase(_auth.store, keep_sign_in=True))
 
 
 if __name__ == "__main__":
