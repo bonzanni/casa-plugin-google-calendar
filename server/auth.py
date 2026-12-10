@@ -10,13 +10,16 @@ from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request as AuthRequest
 from google.oauth2.credentials import Credentials
 
+import identity
 from token_store import Credential, TokenStore
 
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/gmail.compose",
-    "https://www.googleapis.com/auth/gmail.send",
-    "https://www.googleapis.com/auth/gmail.settings.basic",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
 ]
 
 
@@ -32,7 +35,8 @@ def missing_scopes(granted: tuple[str, ...]) -> list[str]:
 _TOKEN_URI = "https://oauth2.googleapis.com/token"
 _AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 
-_REQUIRED_ENV_VARS = ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_USER_EMAIL"]
+_REQUIRED_ENV_VARS = ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET",
+                      "GOOGLE_CALENDAR_USER_EMAIL"]
 
 # The `${VAR}` template form casa writes into .mcp.json. When the host spawns
 # the server before the secret is wired, the substitution never happens and the
@@ -73,10 +77,6 @@ class ExchangeConfigError(RuntimeError):
     """
 
 
-class AccountMismatch(RuntimeError):
-    """The credential authorizes an inbox other than GOOGLE_CALENDAR_USER_EMAIL."""
-
-
 class RefreshTerminal(RuntimeError):
     """The refresh token is dead (revoked / invalid_grant)."""
 
@@ -90,7 +90,7 @@ class RefreshConfigError(RuntimeError):
 
     Deliberately a SIBLING of RefreshTerminal, not a subclass: every existing
     `except RefreshTerminal` means "this credential is dead" and acts on it —
-    `load_active` deletes the token, `setup_gmail` mints a recovery link,
+    `load_active` deletes the token, `setup_google_calendar` mints a recovery link,
     `reconcile_stage` settles and discards the staged flow. None of those is
     right here. The refresh token is untouched and works again the moment the
     configuration is corrected; and a fresh authorization could not complete
@@ -152,6 +152,7 @@ class CalendarAuth:
 
     def __init__(self, plugin_data_dir: str):
         self._credentials = None
+        self._active_token: str | None = None
         self._active_scopes: tuple[str, ...] = ()
         self._active_generation: float | None = None
         self._user_email = None
@@ -169,7 +170,7 @@ class CalendarAuth:
         missing = [name for name, val in values.items() if not val]
         if missing:
             print(
-                f"Gmail plugin misconfigured: missing env var(s): {', '.join(missing)}",
+                f"Google Calendar plugin misconfigured: missing env var(s): {', '.join(missing)}",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -181,7 +182,7 @@ class CalendarAuth:
             # respawn, and re-running setup against this process cannot help,
             # because these values are cached once, right here.
             print(
-                "Gmail plugin misconfigured: unexpanded ${...} placeholder(s) "
+                "Google Calendar plugin misconfigured: unexpanded ${...} placeholder(s) "
                 f"in env var(s): {', '.join(unexpanded)}. The host has not "
                 "resolved them yet — wire the secrets and start a new session.",
                 file=sys.stderr,
@@ -189,7 +190,7 @@ class CalendarAuth:
             sys.exit(1)
         self._client_id = values["GOOGLE_CALENDAR_CLIENT_ID"]
         self._client_secret = values["GOOGLE_CALENDAR_CLIENT_SECRET"]
-        self._user_email = values["GOOGLE_CALENDAR_USER_EMAIL"]
+        self._user_email = values["GOOGLE_CALENDAR_USER_EMAIL"].strip().lower()
 
     def validate_and_init(self) -> bool:
         """Read env vars and load the ACTIVE credential. Staged recovery is the
@@ -199,9 +200,9 @@ class CalendarAuth:
 
     def _report_account_mismatch(self, account: str) -> None:
         print(
-            "Gmail plugin: the stored credential authorizes "
+            "Google Calendar plugin: the stored credential authorizes "
             f"{account!r} but GOOGLE_CALENDAR_USER_EMAIL is {self._user_email!r}. "
-            "Re-authorization is needed.",
+            "Run setup_google_calendar.",
             file=sys.stderr,
         )
 
@@ -213,50 +214,37 @@ class CalendarAuth:
             self._report_account_mismatch(cred.account)
             return False
         try:
-            if cred.account is None:
-                # Legacy v1 file: it records no account, so the guard above
-                # could not run and nothing would ever activate it. Verify once
-                # with getProfile and migrate in place to the current schema,
-                # so every later startup compares against a recorded account.
-                # The migrated credential supersedes nothing: no flow, no
-                # generation, and no recorded scopes.
-                refreshed, account = self._refresh_and_profile(
-                    cred.refresh_token, cred.scopes)
-                if not account:
-                    print("Gmail plugin: could not confirm which account the "
-                          "stored token authorizes; token kept.", file=sys.stderr)
-                    return False
-                if account.lower() != self._user_email.lower():
-                    self._report_account_mismatch(account)
-                    return False
-                cred = Credential(refresh_token=cred.refresh_token, flow=None,
-                                  generation=None, account=account)
-                self.store.write_active(cred)
-            else:
-                refreshed = self._refresh(cred.refresh_token, cred.scopes)
+            refreshed = self._refresh(cred.refresh_token, cred.scopes)
         except RefreshTerminal as exc:
-            print(f"Gmail plugin: stored token is dead — re-auth needed ({exc}).",
+            print(f"Google Calendar plugin: the stored sign-in is no longer valid "
+                  f"({exc}); token removed. Run setup_google_calendar.",
                   file=sys.stderr)
             self.store.remove_active()
+            return False
+        except RefreshScopeError as exc:
+            # RETAIN the token: the grant lacks a scope the refresh asked for.
+            # Not a broken client, so it is not reported as one.
+            print(f"Google Calendar plugin: the stored sign-in lacks a permission "
+                  f"({exc}); token kept. Run setup_google_calendar.",
+                  file=sys.stderr)
             return False
         except RefreshConfigError as exc:
             # RETAIN the token: the client, not the grant, was refused. A
             # rotated or mistyped GOOGLE_CALENDAR_CLIENT_SECRET must not cost the
             # operator a working refresh token — it works again as soon as the
             # configuration is right, and no re-authorization can substitute.
-            print(f"Gmail plugin: the OAuth client configuration was rejected "
+            print(f"Google Calendar plugin: the OAuth client configuration was rejected "
                   f"({exc}); token kept.", file=sys.stderr)
             return False
         except RefreshRetryable as exc:
             # RETAIN the token: a network blip is not a revocation.
-            print(f"Gmail plugin: could not refresh right now ({exc}); token kept.",
+            print(f"Google Calendar plugin: could not refresh right now ({exc}); token kept.",
                   file=sys.stderr)
             return False
         except Exception as exc:
-            # Unknown ⇒ retain, the same policy _refresh applies. getProfile
-            # raises a plain ValueError on any HttpError and lets transport
-            # failures through raw; neither may destroy a working credential.
-            print(f"Gmail plugin: could not verify the stored token right now "
+            # Unknown ⇒ retain, the same policy _refresh applies: an
+            # unclassified failure may not destroy a working credential.
+            print(f"Google Calendar plugin: could not verify the stored token right now "
                   f"({exc}); token kept.", file=sys.stderr)
             return False
         # Pass the already-refreshed object through: rebuilding from the
@@ -266,7 +254,7 @@ class CalendarAuth:
         except Exception as exc:
             # The activation hook failed (see activate). The credential stays on
             # disk; the process simply starts unauthenticated.
-            print(f"Gmail plugin: could not bring the stored credential into "
+            print(f"Google Calendar plugin: could not bring the stored credential into "
                   f"service ({exc}); token kept.", file=sys.stderr)
             return False
         return True
@@ -308,7 +296,7 @@ class CalendarAuth:
             raise RefreshRetryable(str(exc)) from exc
 
     def google_grant(self, force_refresh: bool = False) -> tuple[str, tuple[str, ...]]:
-        """(access token, scopes in use) for a call to Google's Gmail MCP server.
+        """(access token, scopes in use) for a call to Google's Calendar MCP server.
 
         Refreshes when there is no access token yet (activate() leaves none),
         when it has expired, or when `force_refresh` (Google answered 401).
@@ -324,7 +312,7 @@ class CalendarAuth:
             self._adopt_newer_grant()
         credentials = self._credentials
         if credentials is None:
-            raise RefreshTerminal("no Gmail sign-in is active")
+            raise RefreshTerminal("no Google Calendar sign-in is active")
         if missing_scopes(self._active_scopes):
             # The caller refuses an incomplete grant before sending anything;
             # a refresh would only add an OAuth round trip that can fail and
@@ -358,16 +346,16 @@ class CalendarAuth:
         """
         self._credentials = credentials or self.credentials_for(
             cred.refresh_token, cred.scopes)
+        self._active_token = cred.refresh_token
         self._active_scopes = cred.scopes
         self._active_generation = cred.generation
         if self.on_activate is not None:
             self.on_activate()
 
     def _refresh_and_profile(self, refresh_token: str, scopes: tuple[str, ...]):
-        """(live credentials, authorized address). One refresh, one getProfile."""
+        """(live credentials, authorized address). One refresh, one userinfo."""
         credentials = self._refresh(refresh_token, scopes)
-        from gmail_client import GmailClient
-        return credentials, GmailClient(credentials).get_profile_email()
+        return credentials, identity.account_email(credentials.token)
 
     def refresh_and_verify(self, refresh_token: str) -> str:
         """Refresh, then ask Google which account this credential belongs to.
@@ -464,7 +452,7 @@ class CalendarAuth:
         for field in ("refresh_token", "access_token"):
             if not token_data.get(field):
                 raise ExchangeTerminal(
-                    f"Token response is missing {field}. Re-authorization is needed."
+                    f"Token response is missing {field}. Run setup_google_calendar."
                 )
         return token_data
 
@@ -491,18 +479,20 @@ class CalendarAuth:
 
     def credentials_for(self, refresh_token: str,
                         scopes: tuple[str, ...]) -> Credentials:
-        """`scopes` are the credential's recorded grant. Empty (a legacy
-        record) builds `scopes=None`, so google-auth refreshes WITHOUT a scope
-        parameter and Google returns whatever the grant originally carried —
-        asking for SCOPES instead would fail `invalid_scope` on any grant that
-        predates a scope added since."""
+        """`scopes` are the credential's recorded grant, narrowed to SCOPES: a
+        recorded scope beyond them that Google later refuses would fail the
+        refresh with `invalid_scope`. Empty (a legacy record) builds
+        `scopes=None`, so google-auth refreshes WITHOUT a scope parameter and
+        Google returns whatever the grant originally carried — asking for
+        SCOPES instead would fail `invalid_scope` on any grant that predates a
+        scope added since."""
         return Credentials(
             token=None,
             refresh_token=refresh_token,
             token_uri=_TOKEN_URI,
             client_id=self._client_id,
             client_secret=self._client_secret,
-            scopes=list(scopes) or None,
+            scopes=[s for s in scopes if s in SCOPES] or None,
         )
 
     @property
@@ -523,6 +513,19 @@ class CalendarAuth:
     @property
     def subject_email(self) -> str:
         return self._user_email
+
+    @property
+    def active_token(self) -> str | None:
+        """The refresh token in service; None before any activation and after
+        deactivate()."""
+        return self._active_token
+
+    def deactivate(self) -> None:
+        """Leave service. Runs no hook and changes nothing on disk."""
+        self._credentials = None
+        self._active_token = None
+        self._active_scopes = ()
+        self._active_generation = None
 
     @property
     def is_authenticated(self) -> bool:
