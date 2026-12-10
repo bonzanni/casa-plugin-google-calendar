@@ -1,5 +1,7 @@
 import contextlib
+import functools
 import json
+import secrets
 import os
 import sys
 import time
@@ -15,6 +17,8 @@ _SERVER = os.path.join(os.path.dirname(__file__), "..", "server")
 # only imports when PYTHONPATH happens to be set externally.
 sys.path.insert(0, _SERVER)
 sys.path.insert(1, os.path.join(_SERVER, "vendor"))
+
+import helpers  # noqa: E402  (needs the two paths above)
 
 
 @pytest.fixture(autouse=True)
@@ -271,3 +275,99 @@ def world(tmp_path, monkeypatch):
                 yield
 
     return _World()
+
+
+@pytest.fixture
+def server_world(tmp_path, monkeypatch):
+    """A fresh server module state over a real CalendarAuth and TokenStore in
+    `tmp_path`: Google's token endpoint and identity answer as stubs, Google's
+    Calendar MCP server is one FakeGoogle, Casa's spool and broker are stand-ins."""
+    import auth
+    import auth_flow
+    import server
+    from token_store import Credential
+
+    env = {"GOOGLE_CALENDAR_CLIENT_ID": "client-id", "GOOGLE_CALENDAR_CLIENT_SECRET": "client-secret",
+           "GOOGLE_CALENDAR_USER_EMAIL": helpers.OP}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    class World:
+        def __init__(self):
+            self.server, self.dir = server, tmp_path
+            self.refresh = helpers._Refresh()
+            self.google = helpers.FakeGoogle()
+            self.google_builds = 0
+            self.mints = []
+            self.revoked = []
+            self.broker = helpers._Broker()
+            self._generation = 0.0
+            self.auth = self._auth()
+            monkeypatch.setattr(server, "_auth", self.auth)
+            monkeypatch.setattr(server, "PLUGIN_DATA", str(tmp_path))
+            monkeypatch.setattr(server, "_authenticated", False)
+            monkeypatch.setattr(server, "_google", None)
+            monkeypatch.setattr(server, "_calendar_list", None)
+            monkeypatch.setattr(server, "GoogleMcp", self._build_google)
+            self.cb = MagicMock()
+            self.cb.attempts.return_value = []
+            self.cb.resolve.return_value.redirect_uri = helpers.REDIRECT_URI
+            monkeypatch.setattr(server, "_cb", self.cb)
+            monkeypatch.setattr(server, "_flow_start", self._start)
+            monkeypatch.setattr(server, "_deposit_link", self.broker)
+            monkeypatch.setattr(server, "_flow_recover", functools.partial(auth_flow.recover, revoke=self._revoke))
+            monkeypatch.setattr(server, "_flow_collect", functools.partial(auth_flow.collect_pass, revoke=self._revoke))
+
+        def _auth(self):
+            fresh = auth.CalendarAuth(str(tmp_path))
+            fresh.on_activate = server._rebuild_runtime
+            fresh.read_env()
+            fresh._refresh = self.refresh
+            fresh.refresh_and_verify = lambda refresh_token: helpers.OP
+            return fresh
+
+        def _build_google(self, *args, **kwargs):
+            self.google_builds += 1
+            return self.google
+
+        def _start(self, auth_, cb):
+            self.mints.append(1)
+            return {"auth_url": helpers.GOOGLE_URL, "redirect_uri": helpers.REDIRECT_URI, "instructions": "open it"}
+
+        def _revoke(self, token, timeout=15.0):
+            self.revoked.append(token)
+            return "revoked", ""
+
+        def active(self, account=helpers.OP, token="rt-1", scopes=tuple(auth.SCOPES)):
+            """An active credential on disk, in the current epoch, newer than the last."""
+            stored = self.auth.store.load_stored("active")
+            self._generation = max(self._generation, (stored.generation or 0.0) if stored else 0.0) + 1.0
+            self.auth.store.write_active(Credential(
+                refresh_token=token, flow=secrets.token_hex(32), generation=self._generation,
+                account=account, scopes=scopes, epoch=self.auth.store.epoch()))
+
+        def warm(self):
+            """In service on an active credential, as after a first call."""
+            self.active()
+            server._auth.activate(server._auth.store.load_active())
+
+        def env_email(self, address):
+            """A restart with `address` configured."""
+            monkeypatch.setenv("GOOGLE_CALENDAR_USER_EMAIL", address)
+            self.auth = self._auth()
+            monkeypatch.setattr(server, "_auth", self.auth)
+            monkeypatch.setattr(server, "_authenticated", False)
+            monkeypatch.setattr(server, "_google", None)
+
+        def active_account(self):
+            stored = self.auth.store.load_active()
+            return None if stored is None else stored.account
+
+    return World()
+
+
+@pytest.fixture
+def fake(server_world):
+    """In service, with Google's Calendar MCP server as a FakeGoogle; returns it."""
+    server_world.warm()
+    return server_world.google

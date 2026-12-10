@@ -18,10 +18,15 @@ recorded file with exactly the change named:
 fixture files, so no test learns them through `google_shape`.
 """
 
+import collections
+import copy
 import dataclasses
+import datetime
 import functools
 import json
 import os
+import re
+from unittest.mock import MagicMock
 
 import anyio
 
@@ -91,3 +96,214 @@ STARTS = {
 }
 START = STARTS["timed"]
 LATER = "2027-01-11T11:00:00+01:00"
+
+
+# ── The server's tests ─────────────────────────────────────────────────────
+
+GOOGLE_URL = "https://accounts.google.com/o?state=s"
+_REF_RE = re.compile(r"^casa-cap-[0-9a-f]{32}$")
+REDIRECT_URI = "https://casa.example.com/callback/plg-google-calendar--oauth"
+
+Call = collections.namedtuple("Call", "tool arguments confirm")
+
+
+class _Broker:
+    """Casa's deposit route as `server._deposit_link` reaches it: records
+    every deposit, answers with a reference of Casa's shape, or refuses with
+    `refuse`'s code exactly as `casa_broker.deposit_link` raises it."""
+
+    def __init__(self):
+        self.deposits = []
+        self.refuse = None
+
+    def __call__(self, slot, url, *, label, caption):
+        import casa_broker
+        if self.refuse is not None:
+            raise casa_broker.DepositFailed(self.refuse)
+        self.deposits.append((slot, url, label, caption))
+        return "casa-cap-%032x" % len(self.deposits)
+
+
+def _assert_handed_over(result):
+    """The link went to Casa intact; the result carries Casa's reference in
+    `auth_url` and not one byte of the URL."""
+    import server
+    broker = server._deposit_link
+    assert broker.deposits and broker.deposits[-1][:2] == ("auth_url", GOOGLE_URL)
+    assert _REF_RE.fullmatch(result["auth_url"])
+    assert "accounts.google.com" not in json.dumps(result)
+
+
+class _Refresh:
+    """Stands in for the token endpoint: counts calls and raises the queued
+    failures first."""
+
+    def __init__(self, *failures):
+        self.calls = 0
+        self.failures = list(failures)
+
+    def __call__(self, refresh_token, scopes=()):
+        self.calls += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        return MagicMock(name="live-credentials")
+
+
+def served_schema(tool: str) -> dict:
+    """The input schema `tool` is served with."""
+    import server
+    return {t.name: t for t in run(server.mcp.list_tools)}[tool].input_schema
+
+
+def served_properties(tool: str) -> set[str]:
+    return set(served_schema(tool)["properties"])
+
+
+def validated(tool: str, **arguments) -> dict:
+    """The SDK's own check of a call's arguments: what the tool would be
+    called with, or ValidationError."""
+    import server
+    return next(t for t in server.mcp._tool_manager.list_tools()
+                if t.name == tool).fn_metadata.validate_arguments(arguments)
+
+
+_TOMORROW = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+READ_CALLS = {
+    "list_calendars": {},
+    "list_events": {},
+    "search_events": {"query": "Dentist"},
+    "get_event": {"eventId": IDS["timed"]},
+    "suggest_time": {"attendeeEmails": ["jo@example.org"],
+                     "startTime": f"{_TOMORROW}T09:00:00", "endTime": f"{_TOMORROW}T17:00:00"},
+}
+
+
+def _attendee(event: dict, address: str) -> dict | None:
+    return next((a for a in event.get("attendees", []) if a.get("email", "").lower() == address.lower()), None)
+
+
+def response_of(event: dict, address: str) -> str | None:
+    """That attendee's answer in an event object (`responseStatus`, as respond_to_event.json spells it)."""
+    row = _attendee(event, address)
+    return None if row is None else row.get("responseStatus")
+
+
+def note_of(event: dict, address: str) -> str | None:
+    """That attendee's note in an event object (`comment`, as respond_to_event.json spells it)."""
+    row = _attendee(event, address)
+    return None if row is None else row.get("comment")
+
+
+def _when(value: str) -> dict:
+    return {"date": value} if len(value.strip()) == 10 else {"dateTime": value}
+
+
+# Arguments a write passes through to the event object under the same name.
+_EVENT_FIELDS = ("eventType", "visibility", "colorId", "guestPermissions", "workingLocationProperties")
+
+
+class FakeGoogle:
+    """Google's Calendar MCP server as `server._google` reaches it. Answers
+    with the recorded fixtures; an entry it made or changed is what get_event
+    answers for that ID afterwards. It never asks for a confirmation."""
+
+    WRITING = ("create_event", "update_event", "delete_event", "respond_to_event")
+
+    def __init__(self):
+        self.calls = []
+        self.answers = []
+        self._held = {IDS[kind]: load(f"get_event_{kind}") for kind in KINDS}
+        self._failures = []
+        self._made = 0
+
+    @property
+    def writes(self):
+        return [c for c in self.calls if c.tool in self.WRITING]
+
+    def fail_next(self, exc: BaseException, *, tool: str | None = None) -> None:
+        self._failures.append((tool, exc))
+
+    async def call(self, tool: str, arguments: dict, *, confirm: str = "none") -> dict:
+        self.calls.append(Call(tool, copy.deepcopy(arguments), confirm))
+        for i, (only, exc) in enumerate(self._failures):
+            if only is None or only == tool:
+                del self._failures[i]
+                raise exc
+        answer = getattr(self, f"_{tool}")(arguments)
+        self.answers.append(answer)
+        return copy.deepcopy(answer)
+
+    def _list_calendars(self, arguments):
+        return load("list_calendars_more")
+
+    def _list_events(self, arguments):
+        return load("list_events_writer") if arguments.get("calendarId") == WRITER.id else load("list_events")
+
+    def _search_events(self, arguments):
+        return load("search_events")
+
+    def _suggest_time(self, arguments):
+        return load("suggest_time_omitted")
+
+    def _get_event(self, arguments):
+        from google_mcp import GoogleToolError
+        held = self._held.get(arguments["eventId"])
+        if held is None:
+            raise GoogleToolError(f"Event not found: {arguments['eventId']}")
+        return copy.deepcopy(held)
+
+    def _hold(self, event: dict) -> dict:
+        self._held[event["id"]] = copy.deepcopy(event)
+        return event
+
+    def _create_event(self, arguments):
+        self._made += 1
+        event = {k: v for k, v in load("create_event").items() if k not in ("description", "location")}
+        event.update(id=f"made{self._made}", summary=arguments.get("summary", ""),
+                     start=_when(arguments["startTime"]), end=_when(arguments["endTime"]))
+        for name in ("description", "location"):
+            if arguments.get(name):
+                event[name] = arguments[name]
+        if arguments.get("attendees"):
+            event["attendees"] = [{"email": a["email"], "responseStatus": "needsAction"}
+                                  for a in arguments["attendees"]]
+        if arguments.get("recurrenceData"):
+            event["recurrence"] = list(arguments["recurrenceData"])
+        event.update({k: arguments[k] for k in _EVENT_FIELDS if k in arguments})
+        return self._hold(event)
+
+    def _update_event(self, arguments):
+        held = self._held.get(arguments["eventId"])
+        event = copy.deepcopy(held) if held is not None else dict(load("update_event"), id=arguments["eventId"])
+        for name in ("summary", "description", "location"):
+            if name in arguments:
+                if arguments[name]:
+                    event[name] = arguments[name]
+                else:
+                    event.pop(name, None)
+        if arguments.get("startTime"):
+            event["start"] = _when(arguments["startTime"])
+        if arguments.get("endTime"):
+            event["end"] = _when(arguments["endTime"])
+        removed = {a.lower() for a in arguments.get("removedAttendeeEmails", [])}
+        attendees = [a for a in event.get("attendees", []) if a.get("email", "").lower() not in removed]
+        attendees += [{"email": a["email"], "responseStatus": "needsAction"}
+                      for a in arguments.get("addedAttendees", [])]
+        if attendees or "attendees" in event:
+            event["attendees"] = attendees
+        event.update({k: arguments[k] for k in _EVENT_FIELDS if k in arguments})
+        return self._hold(event)
+
+    def _delete_event(self, arguments):
+        return load("delete_event")
+
+    def _respond_to_event(self, arguments):
+        event = self._get_event(arguments)
+        row = _attendee(event, OP)
+        if row is None:
+            row = {"email": OP, "self": True}
+            event.setdefault("attendees", []).append(row)
+        row["responseStatus"] = arguments["responseStatus"]
+        if "responseComment" in arguments:
+            row["comment"] = arguments["responseComment"]
+        return self._hold(event)
