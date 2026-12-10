@@ -1,0 +1,49 @@
+{
+  "attendees": [
+    {
+      "comment": "Fine by me",
+      "email": "operator@example.com",
+      "id": "100000000001",
+      "optionalAttendee": false,
+      "responseStatus": "accepted",
+      "self": true
+    },
+    {
+      "displayName": "Jo Example",
+      "email": "jo@example.org",
+      "optionalAttendee": false,
+      "organizer": true,
+      "responseStatus": "accepted"
+    }
+  ],
+  "availability": "AVAILABILITY_BUSY",
+  "conferenceData": {},
+  "created": "2026-12-10T13:33:32Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "description": "\n",
+  "end": {
+    "dateTime": "2026-12-25T10:50:00Z",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "guestPermissions": {
+    "guestsCanInviteOthers": false
+  },
+  "htmlLink": "https://calendar.google.com/calendar/event?eid=X3NldGlkNGRkNzkwb2phNzlibHFxM2xhNTM5OG0zaW5xMHFiY3V1bGlhaWtxc29rc3ByZHIzY2I4OXNxMW01Z290YjBtb3FoNTRiMDA0ajM5ZWdsMG4wYjdrcjBqZTIxbWNsOHJucDJiOTJsMmw4c2EycWw0aHVpZHJ1NjdxbTQxN2czM3IydmwxdHRiaHBqNnNsbGNsbnQ0MGtndXJnODk0b3M0bTM0bjRtZzExN205ZnNmZSBvcGVyYXRvckBleGFtcGxlLmNvbQ",
+  "id": "_setid4dd790oja79blqq3la5398m3inq0qbcuuliaikqsoksprdr3cb89sq1m5gotb0moqh54b004j39egl0n0b7kr0je21mcl8rnp2b92l2l8sa2ql4huidru67qm417g33r2vl1ttbhpj6sllclnt40kgurg894os4m34n4mg117m9fsfe",
+  "organizer": {
+    "displayName": "Jo Example",
+    "email": "jo@example.org"
+  },
+  "start": {
+    "dateTime": "2026-12-25T10:00:00Z",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe A",
+  "updated": "2026-12-10T13:40:23Z",
+  "visibility": "default"
+}

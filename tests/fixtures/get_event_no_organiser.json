@@ -1,0 +1,40 @@
+{
+  "attendees": [
+    {
+      "email": "operator@example.com",
+      "responseStatus": "needsAction",
+      "self": true
+    },
+    {
+      "displayName": "Jo Example",
+      "email": "jo@example.org",
+      "organizer": true,
+      "responseStatus": "accepted"
+    }
+  ],
+  "conferenceData": {},
+  "created": "2026-12-10T13:33:32Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "description": "\n",
+  "end": {
+    "dateTime": "2026-12-25T11:50:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "guestPermissions": {
+    "guestsCanInviteOthers": false
+  },
+  "htmlLink": "https://www.google.com/calendar/event?eid=X3NldGlkNGRkNzkwb2phNzlibHFxM2xhNTM5OG0zaW5xMHFiY3V1bGlhaWtxc29rc3ByZHIzY2I4OXNxMW01Z290YjBtb3FoNTRiMDA0ajM5ZWdsMG4wYjdrcjBqZTIxbWNsOHJucDJiOTJsMmw4c2EycWw0aHVpZHJ1NjdxbTQxN2czM3IydmwxdHRiaHBqNnNsbGNsbnQ0MGtndXJnODk0b3M0bTM0bjRtZzExN205ZnNmZSBvcGVyYXRvckBleGFtcGxlLmNvbQ",
+  "id": "noorg1",
+  "start": {
+    "dateTime": "2026-12-25T11:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe A",
+  "updated": "2026-12-10T13:33:32Z",
+  "useDefaultReminders": true
+}

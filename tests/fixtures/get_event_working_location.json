@@ -1,0 +1,33 @@
+{
+  "availability": "AVAILABILITY_FREE",
+  "conferenceData": {},
+  "created": "2026-12-10T14:26:55Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2027-01-02T17:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "WORKING_LOCATION",
+  "htmlLink": "https://www.google.com/calendar/event?eid=c2piYnRlZWg2bmhtaGswcG8wOGg1aDA0dmwgb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "sjbbteeh6nhmhk0po08h5h04vl",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2027-01-02T09:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C15 home",
+  "transparency": "transparent",
+  "updated": "2026-12-10T14:26:55Z",
+  "useDefaultReminders": false,
+  "visibility": "public",
+  "workingLocationProperties": {
+    "type": "HOME_OFFICE"
+  }
+}

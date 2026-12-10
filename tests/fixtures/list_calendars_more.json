@@ -1,0 +1,25 @@
+{
+  "calendars": [
+    {
+      "description": "Holidays and Observances in the Netherlands",
+      "id": "en-gb.dutch#holiday@example.net",
+      "summary": "Holidays in the Netherlands",
+      "timeZone": "Europe/Amsterdam"
+    },
+    {
+      "id": "operator@example.com",
+      "summary": "operator@example.com",
+      "timeZone": "Europe/Amsterdam"
+    },
+    {
+      "id": "c_26e445eb9fb3f9db4518b8d6334df53866f13121022872211aff6f265060bee2@example.net",
+      "summary": "casa-probe",
+      "timeZone": "Europe/Amsterdam"
+    },
+    {
+      "id": "shared@example.org",
+      "summary": "Shared",
+      "timeZone": "Europe/Amsterdam"
+    }
+  ]
+}

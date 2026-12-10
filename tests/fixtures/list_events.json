@@ -1,0 +1,122 @@
+{
+  "accessRole": "owner",
+  "defaultReminders": [
+    {
+      "method": "popup",
+      "minutes": 10
+    }
+  ],
+  "events": [
+    {
+      "availability": "AVAILABILITY_FREE",
+      "conferenceData": {},
+      "created": "2026-12-10T13:13:16Z",
+      "creator": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "end": {
+        "date": "2026-11-04"
+      },
+      "eventType": "DEFAULT",
+      "htmlLink": "https://www.google.com/calendar/event?eid=NTgyc3NtY2I0Zm1sY20xOWlvNTF1MzhqajQgb3BlcmF0b3JAZXhhbXBsZS5jb20&ctz=Europe/Amsterdam",
+      "id": "582ssmcb4fmlcm19io51u38jj4",
+      "organizer": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "start": {
+        "date": "2026-11-03"
+      },
+      "status": "confirmed",
+      "summary": "Zebrafish",
+      "transparency": "transparent",
+      "updated": "2026-12-10T13:13:16Z",
+      "useDefaultReminders": true
+    },
+    {
+      "conferenceData": {},
+      "created": "2026-12-10T13:13:03Z",
+      "creator": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "end": {
+        "dateTime": "2026-11-03T11:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "eventType": "FOCUS_TIME",
+      "htmlLink": "https://www.google.com/calendar/event?eid=ajdzZDNjbDhvY3FsZDhncmF1ZmthNmRjMzAgb3BlcmF0b3JAZXhhbXBsZS5jb20&ctz=Europe/Amsterdam",
+      "id": "j7sd3cl8ocqld8graufka6dc30",
+      "organizer": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-11-03T10:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "status": "confirmed",
+      "summary": "Focus time",
+      "updated": "2026-12-10T13:13:03Z",
+      "useDefaultReminders": false
+    },
+    {
+      "conferenceData": {},
+      "created": "2026-12-10T13:13:30Z",
+      "creator": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "end": {
+        "dateTime": "2026-11-03T15:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "eventType": "OUT_OF_OFFICE",
+      "htmlLink": "https://www.google.com/calendar/event?eid=aTQycmYxcm12cWNtc3RsaGkyNWNoN24yM2Mgb3BlcmF0b3JAZXhhbXBsZS5jb20&ctz=Europe/Amsterdam",
+      "id": "i42rf1rmvqcmstlhi25ch7n23c",
+      "organizer": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-11-03T13:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "status": "confirmed",
+      "summary": "Out of office",
+      "updated": "2026-12-10T13:13:30Z",
+      "useDefaultReminders": false,
+      "visibility": "public"
+    },
+    {
+      "conferenceData": {},
+      "created": "2026-12-10T13:13:50Z",
+      "creator": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "end": {
+        "dateTime": "2026-11-03T17:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "eventType": "DEFAULT",
+      "htmlLink": "https://www.google.com/calendar/event?eid=aGI0M3I5azczbnM4Mjc5YnQ2b21rZzVxbTAgb3BlcmF0b3JAZXhhbXBsZS5jb20&ctz=Europe/Amsterdam",
+      "id": "hb43r9k73ns8279bt6omkg5qm0",
+      "organizer": {
+        "email": "operator@example.com",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-11-03T16:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "status": "confirmed",
+      "updated": "2026-12-10T13:13:50Z",
+      "useDefaultReminders": true
+    }
+  ],
+  "summary": "operator@example.com",
+  "timeZone": "Europe/Amsterdam",
+  "updated": "2026-12-10T13:13:50Z"
+}

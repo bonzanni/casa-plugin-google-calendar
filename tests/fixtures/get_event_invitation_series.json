@@ -1,0 +1,47 @@
+{
+  "attendees": [
+    {
+      "email": "operator@example.com",
+      "responseStatus": "needsAction",
+      "self": true
+    },
+    {
+      "displayName": "Jo Example",
+      "email": "jo@example.org",
+      "organizer": true,
+      "responseStatus": "accepted"
+    }
+  ],
+  "conferenceData": {},
+  "created": "2026-12-10T13:35:51Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "description": "\n",
+  "end": {
+    "dateTime": "2026-12-25T14:50:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "guestPermissions": {
+    "guestsCanInviteOthers": false
+  },
+  "htmlLink": "https://www.google.com/calendar/event?eid=XzZwcWlma2hzbGZvbHVrZWZraTdzNG5rMHVrbDRxNm12bmJmMzltNG92bzIyOGU5dTJ1MWVnczM2ZTN2NzdlcmxzMmhwdWgzZzZvNWJucHBodmpxbnRucmoycTJuZG81dG1jcTVwYnJmcmdlYW5zanFxZDgzMjZjY3U0NTZ2MXRiaW9raWo2bWZudWo5cWx1czE4ZGNycjVwMWE3aTNqb21lbjNoNWZyNTIyMGhmYWM5bWZ0OF8yMDI2MTIyNVQxMzAwMDBaIG9wZXJhdG9yQGV4YW1wbGUuY29t",
+  "id": "_6pqifkhslfolukefki7s4nk0ukl4q6mvnbf39m4ovo228e9u2u1egs36e3v77erls2hpuh3g6o5bnpphvjqntnrj2q2ndo5tmcq5pbrfrgeansjqqd8326ccu456v1tbiokij6mfnuj9qlus18dcrr5p1a7i3jomen3h5fr5220hfac9mft8",
+  "organizer": {
+    "displayName": "Jo Example",
+    "email": "jo@example.org"
+  },
+  "recurrence": [
+    "RRULE:FREQ=WEEKLY;WKST=MO;UNTIL=20270103T130000Z;INTERVAL=1;BYDAY=FR"
+  ],
+  "start": {
+    "dateTime": "2026-12-25T14:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe B",
+  "updated": "2026-12-10T13:35:52Z",
+  "useDefaultReminders": true
+}

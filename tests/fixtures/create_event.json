@@ -1,0 +1,30 @@
+{
+  "availability": "AVAILABILITY_BUSY",
+  "conferenceData": {},
+  "created": "2026-12-10T13:17:41Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "description": "probe notes",
+  "end": {
+    "dateTime": "2027-01-11T10:00:00Z",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://calendar.google.com/calendar/event?eid=bDBlcnBzMjI3dDR0ZmU3Y3BsM21mazNoaG8gb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "l0erps227t4tfe7cpl3mfk3hho",
+  "location": "Probe place",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2027-01-11T09:00:00Z",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C13",
+  "updated": "2026-12-10T13:17:41Z",
+  "visibility": "default"
+}

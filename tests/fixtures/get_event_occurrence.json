@@ -1,0 +1,32 @@
+{
+  "conferenceData": {},
+  "created": "2026-12-10T13:19:07Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2027-01-19T11:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=MzFmdmwybHJ0MGF0MDZpaTYyaDY4NjYxdm1fMjAyNzAxMTlUMDkwMDAwWiBvcGVyYXRvckBleGFtcGxlLmNvbQ",
+  "id": "31fvl2lrt0at06ii62h68661vm_20270119T090000Z",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "originalStartTime": {
+    "dateTime": "2027-01-19T10:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "recurringEventId": "31fvl2lrt0at06ii62h68661vm",
+  "start": {
+    "dateTime": "2027-01-19T10:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C4",
+  "updated": "2026-12-10T13:19:08Z",
+  "useDefaultReminders": true
+}
