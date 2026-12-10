@@ -1,9 +1,15 @@
 # tests/test_token_store.py
+import dataclasses
 import json
 import os
 import pytest
 import stat
 from pathlib import Path
+
+from token_store import (EPOCH_NAME, READ_FAULT_TEXT, STAGED_NAME, WITHDRAW_NAME, SignInUnreadable,
+                         StagedFlowMismatch, TokenStore)
+
+OP = "operator@example.com"
 
 
 def store(tmp_path):
@@ -334,3 +340,101 @@ def test_malformed_scopes_load_as_empty(tmp_path):
     (Path(tmp_path) / "oauth_token.json").write_text(json.dumps({
         "v": 3, "refresh_token": "rt", "scopes": "gmail.modify"}))
     assert store(tmp_path).load_active().scopes == ()
+
+
+# ── The sign-in epoch, a stage's verdict and the withdrawal set ────────────
+
+def refuse(monkeypatch, name):
+    """Reading a file called `name` fails as a file the process may not read
+    does; every other file reads as before."""
+    real_text, real_bytes = Path.read_text, Path.read_bytes
+
+    def read_text(self, *args, **kwargs):
+        if self.name == name:
+            raise PermissionError(13, "Permission denied")
+        return real_text(self, *args, **kwargs)
+
+    def read_bytes(self, *args, **kwargs):
+        if self.name == name:
+            raise PermissionError(13, "Permission denied")
+        return real_bytes(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+
+def test_epoch_starts_at_zero_and_bumps_durably(tmp_path):
+    s = store(tmp_path)
+    assert s.epoch() == 0 and s.bump_epoch() == 1 and TokenStore(str(tmp_path)).epoch() == 1
+
+
+def test_an_epoch_file_without_an_integer_cannot_be_read(tmp_path):
+    (tmp_path / EPOCH_NAME).write_text('"1"')
+    with pytest.raises(SignInUnreadable):
+        store(tmp_path).epoch()
+
+
+def test_stage_stamps_the_epoch_and_promote_keeps_it(tmp_path):
+    s = store(tmp_path)
+    s.bump_epoch()
+    s.bump_epoch()
+    s.stage("rt-1", "a" * 64, 1.0, ())
+    assert s.load_staged().epoch == 2 and s.load_staged().staged_ts > 0
+    assert s.promote("a" * 64, OP).epoch == 2 and s.load_active().epoch == 2
+
+
+def test_readers_hide_a_credential_of_another_epoch(tmp_path):
+    s = store(tmp_path)
+    s.stage("rt-1", "a" * 64, 1.0, ())
+    s.promote("a" * 64, OP)
+    s.stage("rt-2", "b" * 64, 2.0, ())
+    s.bump_epoch()
+    assert s.load_active() is None and s.load_staged() is None
+    assert s.load_stored("active").refresh_token == "rt-1" and s.load_stored("staged").refresh_token == "rt-2"
+
+
+def test_a_sign_in_file_that_cannot_be_read_is_not_an_empty_one(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    s.stage("rt-1", "a" * 64, 1.0, ())
+    refuse(monkeypatch, STAGED_NAME)
+    with pytest.raises(SignInUnreadable) as info:
+        s.load_staged()
+    assert str(info.value) == READ_FAULT_TEXT
+
+
+def test_record_verdict_keeps_every_field_and_adds_the_verdict(tmp_path):
+    s = store(tmp_path)
+    s.bump_epoch()
+    s.stage("rt-1", "a" * 64, 7.0, ("openid",))
+    before = s.load_staged()
+    after = s.record_verdict("a" * 64, "no_account", "m", None)
+    assert after == dataclasses.replace(before, verdict={"disposition": "no_account", "message": "m", "account": None})
+    assert TokenStore(str(tmp_path)).load_staged() == after
+    with pytest.raises(StagedFlowMismatch):
+        s.record_verdict("b" * 64, "no_account", "m")
+
+
+def test_the_withdrawal_set_holds_each_token_once(tmp_path):
+    s = store(tmp_path)
+    assert s.withdrawals() == []
+    s.add_withdrawal("rt-1")
+    s.add_withdrawal("rt-1", "jo@example.org")
+    s.add_withdrawal("rt-2", "jo@example.org")
+    s.add_withdrawal("rt-3")                                 # a second grant whose account Google did not name
+    assert TokenStore(str(tmp_path)).withdrawals() == [{"token": "rt-1", "account": None},
+                                                      {"token": "rt-2", "account": "jo@example.org"},
+                                                      {"token": "rt-3", "account": None}]
+    assert json.loads((tmp_path / WITHDRAW_NAME).read_text())["v"] == 1
+    s.drop_withdrawal("rt-1")
+    assert TokenStore(str(tmp_path)).withdrawals() == [{"token": "rt-2", "account": "jo@example.org"},
+                                                      {"token": "rt-3", "account": None}]
+
+
+def test_a_withdrawal_set_that_cannot_be_read_is_not_an_empty_one(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    s.add_withdrawal("rt-1")
+    refuse(monkeypatch, WITHDRAW_NAME)
+    with pytest.raises(SignInUnreadable):
+        s.withdrawals()
+    with pytest.raises(SignInUnreadable):
+        s.add_withdrawal("rt-2")
