@@ -69,6 +69,18 @@ def test_calendar_resolves_the_primary_a_listed_id_and_an_unlisted_one_reading_e
         Call("list_events", {"calendarId": c.id, "pageSize": 1}, "once") for c in (CAL, SECONDARY, WRITER)]
 
 
+def test_primary_names_the_primary_calendar(fake):
+    assert run(server._calendar, calendar_id="primary") == run(server._calendar, calendar_id="") == CAL
+    assert CAL.primary and CAL.id == OP and CAL.role == "owner"
+
+
+def test_list_events_on_primary_reads_the_operators_own_calendar(fake):
+    out = json.loads(run(server.list_events, calendarId="primary"))
+    assert fake.calls[-1] == Call("list_events", {"calendarId": CAL.id}, "once")
+    assert out == {**annotate(load("list_events"), CAL, OP), "content_origin": server.CONTENT_ORIGIN}
+    assert out["access"] == json.loads(run(server.list_events))["access"] == "yours or you manage it"
+
+
 def test_the_calendar_list_and_its_roles_are_asked_again_after_a_minute(fake):
     run(server._calendar, calendar_id="")
     stamp, answer, roles = server._calendar_list

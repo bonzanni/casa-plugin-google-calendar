@@ -603,12 +603,12 @@ async def _calendars() -> dict:
 
 
 async def _calendar(calendar_id: str) -> Calendar:
-    """The calendar `calendar_id` names ("" is the primary), with the user's
+    """The calendar `calendar_id` names ("" or "primary" is the primary), with the user's
     role on it. A listed calendar's role is read once per calendar list from
     a list_events answer's accessRole (Google's defaults bound that read to
     the next seven days, pageSize to one event); any other ID is read-only."""
     listed = calendars(await _calendars(), _auth.subject_email)
-    if calendar_id:
+    if calendar_id and calendar_id != "primary":
         found = next((c for c in listed if c.id == calendar_id), None)
         if found is None:
             return Calendar(id=calendar_id, name=calendar_id, primary=False, role="reader")

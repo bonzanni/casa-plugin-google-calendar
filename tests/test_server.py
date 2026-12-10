@@ -298,10 +298,11 @@ def _connected_auth(monkeypatch, probe_error=None):
 
 
 def test_setup_google_calendar_mints_a_recovery_link_when_the_stored_token_is_revoked(monkeypatch):
-    """`_authenticated` is set once at activation and never cleared, and the
-    on-disk account still matches after a revocation — so the old code reported
-    `already_connected` and minted nothing at the exact moment Google Calendar was
-    failing and the operator (who did not ask for this call) needed a link."""
+    """A revocation leaves the stored credential, its account and its token as
+    they were, so `_authenticated` stays true and the per-call check keeps the
+    process in service — deciding from that would report `already_connected`
+    and mint nothing at the exact moment Google Calendar is failing and the
+    operator (who did not ask for this call) needs a link."""
     import server
     from auth import RefreshTerminal
 

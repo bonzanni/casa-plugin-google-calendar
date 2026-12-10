@@ -16,7 +16,6 @@ reach Google replaced (the `server_world` fixture).
 Copied from Gmail's tests/test_busy_startup.py (7b1f1d2), adapted.
 """
 import json
-import os
 import subprocess
 import sys
 import time
