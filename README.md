@@ -7,7 +7,7 @@ Gives the agent (casa's resident assistant) access to the user's Google Calendar
 - Google Cloud project with the **Google Calendar API** and the **Google Calendar MCP API** enabled, used by this plugin alone (see Step 2)
 - An OAuth 2.0 client of type **Web application** — not Desktop app (see below). The consent screen's **user type** depends on your account, and only one of the two is ever selectable: see Step 2.
 - A casa deployment with `public_url` set to a public `https://` origin, and the plugin assigned to an agent that can reach it (Step 3)
-- **Casa 0.331.0 or later.** An older Casa either refuses this plugin's manifest or lacks the sign-in link delivery or the two-choice erase at uninstall.
+- **Casa 0.344.0 or later.** An older Casa either refuses this plugin's manifest or lacks the sign-in link delivery, the two-choice erase at uninstall or the `read` profile described below.
 - **An `amd64` Home Assistant host.** `server/vendor/` holds compiled modules for CPython 3.11 on linux x86_64 only, so on `aarch64` the plugin's server cannot start (see License).
 
 ### Why the OAuth client must be a Web application client
@@ -155,7 +155,7 @@ Each entry quotes a message as the plugin words it.
 **"Google asked for a confirmation I cannot give here; nothing was done. This is yours to do in Google Calendar."** (tool error)
 → Google's server asks before it writes. The plugin answers each call's question with a one-time yes, and the user's tap in Casa is the consent. When Google's question offers no one-time yes, the plugin cannot answer it, does nothing, and says so. Do it in Google Calendar itself; trying another tool will not get around it.
 
-**"That sign-in was made by operator@example.com, but this plugin was configured for jo@example.org when it was checked, so it was not connected. Run setup_google_calendar and sign in with the configured account."** (from `google_calendar_auth_collect`)
+**"That sign-in was made by jo@example.org, but this plugin was configured for operator@example.com when it was checked, so it was not connected. Run setup_google_calendar and sign in with the configured account."** (from `google_calendar_auth_collect`)
 → The browser signed in as a different Google account than `GOOGLE_CALENDAR_USER_EMAIL` names. Nothing was connected, and what was connected before is unchanged. Run `setup_google_calendar` and sign in with the configured account, or change the configured address and sign in again (see Rotating credentials).
 
 **`link_not_handed_over`** (`status` from `setup_google_calendar`)
@@ -178,8 +178,8 @@ The seven tools marked ⚠️ are protected: the user approves each call with a 
 | `get_event` | One entry, with `change_with` and, for an invitation, `answer_to` |
 | `suggest_time` | Free stretches across the user's calendar and the guests'; `guests_not_checked` names guests whose calendars could not be read |
 | `create_event` | An entry without guests, on a calendar the user owns or manages; also a Working location. Nobody is told |
-| `update_event` | Change an own entry without guests, or one date of a series. Nobody is told |
-| `delete_event` | Remove an own entry without guests, or one date of a series. Nobody is told |
+| `update_event` | Change an own entry without guests, or one such date of a series. Nobody is told |
+| `delete_event` | Remove an own entry without guests, or one such date of a series. Nobody is told |
 | `send_invitation` ⚠️ | Make an entry with guests; Google mails the invitation unless `quiet` is set, and adds a Google Meet link |
 | `change_meeting` ⚠️ | Change a meeting with guests, add a first guest, move an Out of office or Focus time entry, or change a whole series. Takes the entry as it was read and writes nothing if it differs |
 | `cancel_meeting` ⚠️ | Cancel a meeting with guests, or a whole series. Takes the entry as it was read and writes nothing if it differs |
@@ -224,7 +224,7 @@ Checked against Google's live Calendar MCP server on a Google Workspace account,
 
 [MIT](LICENSE) — copyright (c) 2026 Nicola Bonzanni.
 
-The MIT license covers this plugin's own code (`server/*.py`, `skills/`, `tests/`, and the manifests). It does **not** cover `server/vendor/`, which vendors 35 third-party Python packages so the plugin can run without a network install step. Those packages remain under their own licenses (Apache-2.0, MIT, BSD and others); each ships its license text in its `*.dist-info/` directory — most under `*.dist-info/licenses/`, a few as `*.dist-info/LICENSE`.
+The MIT license covers this plugin's own code (`server/*.py`, `skills/`, `tests/`, and the manifests). It does **not** cover `server/vendor/`, which vendors 35 third-party Python packages so the plugin can run without a network install step. Those packages remain under their own licenses (Apache-2.0, MIT, BSD and others); each ships its license text in its `*.dist-info/` directory — each under `*.dist-info/licenses/`.
 
 **Platform constraint:** `server/vendor/` contains compiled extension modules built for **CPython 3.11 on linux x86_64** (`_cffi_backend`, `pydantic_core`, `charset_normalizer`, `cryptography`, `rpds`). The vendored tree will not import on another Python version or architecture, so a deployment or fork targeting anything else must re-vendor it from `server/requirements.txt`.
 

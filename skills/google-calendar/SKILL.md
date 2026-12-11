@@ -111,7 +111,8 @@ When a tool's error says to try again in a moment, try once more before telling 
 
 Every event a read returns carries `change_with`: the tool that changes it (`update_event`,
 `change_meeting` or `respond_to_event`), or null when the entry is the user's to change in Google
-Calendar itself. Nothing here tells you a tool by guessing from the entry; read `change_with`.
+Calendar itself. It names the tool for a change that keeps who is on the entry; blocks and adding a
+first guest follow the sections here.
 
 Some tools need no tap. The reading tools never do; `create_event`, `update_event` and
 `delete_event` do not either, because they only touch the user's own entries without guests, one
@@ -140,7 +141,7 @@ laid out.
 
 `change_meeting`, `cancel_meeting` and `respond_to_event` take the entry as you read it:
 `current_title`, `current_start`, and `current_guests` (every attendee as read, the user included,
-`[]` when none) or `current_organiser`, copied exactly. That is how the plugin knows nothing
+`[]` when none) or `current_organiser` (the entry's `answer_to`), copied exactly. That is how the plugin knows nothing
 changed between your read and the user's tap.
 
 On `status` `changed` nothing was written: `before` is the entry as it is now. Tell the user what
