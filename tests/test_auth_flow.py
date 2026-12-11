@@ -159,6 +159,7 @@ def build_env(tmp_path, staged=None, active=None):
     auth = MagicMock()
     auth.store = store
     auth.subject_email = "user@example.com"
+    auth.client_id = "client-id"
     cb = MagicMock()
     return auth, cb, store
 
@@ -1112,6 +1113,32 @@ def test_a_stage_for_another_address_is_left_to_its_own_process(world):
     assert out["status"] == "ok" and world.store.load_staged().refresh_token == "rt-jo"   # left alone, and not wedged
     world.google.retryable = False
     assert collect_pass(jo, world.cb)["promoted"] and world.store.load_active().account == JO
+
+
+# OAuth client rotation: a session started before GOOGLE_CALENDAR_CLIENT_ID
+# changed still has the old client, for which the new client's token answers
+# invalid_grant. It must not take that answer as a dead sign-in.
+
+@pytest.mark.parametrize("slot", ["active", "staged"])
+def test_a_process_with_another_client_leaves_its_sign_in_alone(world, monkeypatch, slot):
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-new")
+    world.configure(OP)
+    new = world.auth
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"} if slot == "staged" else False
+    collect(world)                                                # connected, or staged and not verified yet
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-id")   # the old session's process
+    world.configure(OP)
+    old = world.auth
+    world.google.other_clients.add("rt-N")                         # what Google answers the old client
+    before = held(world)
+    assert recover(old, world.cb) != "promoted" and old.active_token is None
+    assert held(world) == before and world.cb.acked == (["h1"] if slot == "active" else [])   # nothing deleted
+    world.google.other_clients.discard("rt-N")
+    world.google.retryable = False
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-new")
+    recover(new, world.cb)
+    assert new.active_token == "rt-N" and world.store.load_active().refresh_token == "rt-N"
 
 
 # One plain test each for the rest.

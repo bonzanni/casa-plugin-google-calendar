@@ -364,6 +364,23 @@ def test_setup_mints_while_only_another_addresses_sign_in_waits(world, monkeypat
     assert world.auth.store.load_staged().refresh_token == "rt-jo"          # left for its own process
 
 
+def test_setup_leaves_a_sign_in_from_another_client_alone_and_says_why(world, monkeypatch):
+    """A session started before the OAuth client changed: the stored sign-in
+    was made with the new client, which this session does not have."""
+    _active(world)
+    path = world.dir / ACTIVE_NAME
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), client="client-new")))
+    before = path.read_text()
+    world.server._startup()
+
+    result = json.loads(world.server.setup_google_calendar())
+
+    assert world.refresh.calls == 0 and path.read_text() == before          # not refreshed, not touched
+    assert "different OAuth client" in result["instructions"] and world.mints == [1]
+    with pytest.raises(ValueError, match="different OAuth client"):
+        run(world.server.list_events)
+
+
 def test_a_tool_call_behind_an_unconfirmed_sign_in_does_not_ask_for_a_new_one(
         world, monkeypatch):
     from auth import RefreshRetryable

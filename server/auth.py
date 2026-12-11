@@ -147,6 +147,19 @@ def _refresh_error_code(exc) -> str:
     return head if _ERROR_CODE_RE.match(head) else ""
 
 
+OTHER_CLIENT_TEXT = ("The stored Google Calendar sign-in was made with a different OAuth client than this "
+                     "session's GOOGLE_CALENDAR_CLIENT_ID, so it was left as it is. If the client ID changed "
+                     "after this session started, start a new session; otherwise sign in again to replace it.")
+
+
+def from_another_client(auth, cred) -> bool:
+    """True when `cred` records an OAuth client other than `auth`'s: a session
+    started before GOOGLE_CALENDAR_CLIENT_ID changed. A record that names no
+    client (0.1.0) is read as before."""
+    client = getattr(cred, "client", None)
+    return isinstance(client, str) and client != auth.client_id
+
+
 class CalendarAuth:
     SCOPES = SCOPES
 
@@ -212,6 +225,11 @@ class CalendarAuth:
             return False
         if cred.account and cred.account.lower() != self._user_email.lower():
             self._report_account_mismatch(cred.account)
+            return False
+        if from_another_client(self, cred):
+            # Not refreshed: this client's invalid_grant would say nothing
+            # about the token, and a refresh failure must not remove it.
+            print(f"Google Calendar plugin: {OTHER_CLIENT_TEXT}", file=sys.stderr)
             return False
         try:
             refreshed = self._refresh(cred.refresh_token, cred.scopes)
@@ -513,6 +531,10 @@ class CalendarAuth:
     @property
     def subject_email(self) -> str:
         return self._user_email
+
+    @property
+    def client_id(self) -> str | None:
+        return self._client_id
 
     @property
     def active_token(self) -> str | None:

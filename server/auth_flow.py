@@ -34,8 +34,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from auth import (ExchangeConfigError, ExchangeRetryable, ExchangeTerminal,
-                  RefreshTerminal, missing_scopes)
+from auth import (OTHER_CLIENT_TEXT, ExchangeConfigError, ExchangeRetryable, ExchangeTerminal,
+                  RefreshTerminal, from_another_client, missing_scopes)
 from casa_callback import attempt_order
 from token_store import SignInUnreadable, StagedFlowMismatch
 
@@ -239,6 +239,10 @@ def reconcile_stage(auth, cb, notify: bool = False) -> tuple[str, str]:
         # "retain", which would end every pass here for as long as the stage
         # exists; this process's own next exchange overwrites it.
         return "none", OTHER_ADDRESS_STAGE_TEXT.format(address=staged.bound, configured=auth.subject_email)
+    if from_another_client(auth, staged):
+        # Made with another OAuth client: this client cannot verify it, and
+        # its invalid_grant would drop a good sign-in. Left for that client.
+        return "none", OTHER_CLIENT_TEXT
 
     active = auth.store.load_active()
     if active is not None and active.flow == staged.flow:
@@ -617,7 +621,7 @@ def _locked_pass(auth, cb) -> dict:
                                           # overwrite the staged slot
 
         auth.store.stage(token["refresh_token"], h, rec.get("minted_ts"),
-                         tuple(str(token.get("scope") or "").split()), bound=address)
+                         tuple(str(token.get("scope") or "").split()), bound=address, client=auth.client_id)
         stage_outcome, stage_message = reconcile_stage(auth, cb)
         if stage_message:
             _add(out, stage_message)

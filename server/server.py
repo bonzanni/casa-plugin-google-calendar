@@ -13,8 +13,8 @@ from pydantic.fields import FieldInfo
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from auth import (CalendarAuth, RefreshConfigError, RefreshRetryable,
-                  RefreshScopeError, RefreshTerminal, SCOPES, missing_scopes)
+from auth import (OTHER_CLIENT_TEXT, CalendarAuth, RefreshConfigError, RefreshRetryable,
+                  RefreshScopeError, RefreshTerminal, SCOPES, from_another_client, missing_scopes)
 from auth_flow import collect_pass as _flow_collect
 from auth_flow import start as _flow_start
 from auth_flow import recover as _flow_recover
@@ -254,6 +254,8 @@ def _require_auth() -> None:
             "google_calendar_auth_collect finishes it."
         )
     stored = _stored_credential()
+    if stored is not None and from_another_client(_auth, stored):
+        raise ValueError(OTHER_CLIENT_TEXT)
     if stored is not None:
         raise ValueError(
             f"Google Calendar's stored sign-in for {stored.account} is kept, but Google did not "
@@ -452,7 +454,12 @@ def setup_google_calendar() -> str:
     # for: one re-consent link is issued below.
     missing_permissions = None
     failure = None
+    other_client = False
     stored = _stored_credential()
+    if stored is not None and from_another_client(_auth, stored):
+        # Not probed: this client's answer says nothing about it. Not
+        # connected here, so a link is made; signing in replaces it.
+        other_client, stored = True, None
     if stored is not None:
         failure = _stored_credential_failure(stored)
         if failure is None:
@@ -584,6 +591,9 @@ def setup_google_calendar() -> str:
             "once; the user should open it and leave every permission ticked. "
             f"{result['instructions']}"
         )
+    if other_client:
+        result["status"] = "reauthorization_needed"
+        result["instructions"] = f"{OTHER_CLIENT_TEXT} {result['instructions']}"
     if dead_credential is not None:
         result["status"] = "reauthorization_needed"
         result["instructions"] = (
