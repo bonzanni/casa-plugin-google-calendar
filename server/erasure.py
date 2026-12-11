@@ -90,9 +90,10 @@ def erase(store, *, keep_sign_in: bool, revoke=None, before_delete=None) -> dict
     The full erase, in order: raise the epoch; read every stored token and
     the withdrawal set; ask Google to revoke each distinct token once; keep
     the files of a token Google did not confirm and every file that could not
-    be read; run `before_delete`; delete the rest. An epoch that cannot be
-    raised stops it there, with nothing changed. Complete means Google
-    confirmed every token and nothing was kept or left.
+    be read; run `before_delete`; delete the rest. An error raising the epoch
+    stops it there: nothing is deleted and Google is not asked, though the
+    epoch may already have been written. Complete means Google confirmed
+    every token and nothing was kept or left.
 
     `revoke=None` means `auth_flow.revoke_token`, looked up when this runs.
     `before_delete` runs under the lock once the revokes are done and just
@@ -110,9 +111,13 @@ def erase(store, *, keep_sign_in: bool, revoke=None, before_delete=None) -> dict
         try:
             store.bump_epoch()                             # first: from here nothing older connects or is served
         except OSError as exc:
+            # Not "nothing was erased": the epoch may have been written before
+            # the error (a failed fsync of the directory after the rename), and
+            # a raised epoch already hides the current sign-in here.
             print(f"Google Calendar plugin: the erase could not raise the sign-in epoch ({exc}).", file=sys.stderr)
-            return _result(False, "Nothing was erased: the erase stopped at its first step (see the plugin log); "
-                                  f"run it again. {_APPS}")
+            return _result(False, "The erase stopped at its first step (see the plugin log): no file was deleted "
+                                  "and nothing was withdrawn at Google, but the current sign-in may already have "
+                                  f"stopped working here; run the erase again. {_APPS}")
         keep, unreadable, tokens = set(), [], {}           # tokens: token -> the files holding it
         for name, token in store.credential_files().items():
             if token is None:

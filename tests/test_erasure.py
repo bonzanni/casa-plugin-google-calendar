@@ -95,6 +95,27 @@ def test_an_erase_that_cannot_raise_the_epoch_changes_nothing(world, monkeypatch
     assert {p.name: p.read_bytes() for p in world.store.dir.iterdir()} == before
 
 
+def test_an_erase_stopped_after_the_epoch_was_written_says_the_sign_in_may_have_stopped_working(world, monkeypatch):
+    world.connect("rt-A")
+    names = left(world)
+    raise_it = world.store.bump_epoch
+
+    def written_then_refused():                # the rename landed; the directory's fsync then failed
+        raise_it()
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(world.store, "bump_epoch", written_then_refused)
+    out = erase(world)
+    assert out["erasure"] == "incomplete" and world.revoke.calls == [] and world.google.works("rt-A")
+    assert world.store.epoch() == 1 and world.store.load_active() is None     # hidden here, although nothing was withdrawn
+    assert left(world) == sorted([*names, EPOCH_NAME])                        # no file was deleted
+    assert "Nothing was erased" not in out["report"] and erasure.PERMISSIONS_PAGE in out["report"]
+    assert "no file was deleted and nothing was withdrawn at Google" in out["report"]
+    assert "the current sign-in may already have stopped working here" in out["report"]
+    monkeypatch.setattr(world.store, "bump_epoch", raise_it)
+    assert erase(world)["erasure"] == "complete" and not world.google.works("rt-A")    # the rerun finishes the job
+
+
 @pytest.mark.parametrize("keep_sign_in", [False, True])
 def test_a_busy_lock_changes_nothing(world, monkeypatch, keep_sign_in):
     monkeypatch.setattr(erasure, "ERASE_LOCK_WAIT_S", 0.1)
