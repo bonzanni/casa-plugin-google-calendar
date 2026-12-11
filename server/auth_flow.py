@@ -240,7 +240,7 @@ def reconcile_stage(auth, cb, notify: bool = False) -> tuple[str, str]:
         if staged.verdict is None:
             auth.store.record_verdict(staged.flow, disposition, message, account)
         if notify:
-            auth.store.queue_notice(f"{staged.flow}:{disposition}", message)
+            auth.store.queue_notice(f"{staged.flow}:{disposition}", message, owner_of(auth))
         cb.ack(staged.flow)
         auth.store.discard_staged()
         return "settled", message
@@ -301,7 +301,7 @@ def reconcile_stage(auth, cb, notify: bool = False) -> tuple[str, str]:
     message = f"Google Calendar connected as {account}."
     if notify:
         # Persisted BEFORE the ack, keyed by flow + disposition, as in drop().
-        auth.store.queue_notice(f"{staged.flow}:connected", message)
+        auth.store.queue_notice(f"{staged.flow}:connected", message, owner_of(auth))
     cb.ack(staged.flow)
     return "promoted", message
 
@@ -420,7 +420,7 @@ def collect_pass(auth, cb) -> dict:
         # A return is still not proof anyone READ it, which is why the offer is
         # counted rather than the notice retired; the durable count is what
         # bounds the repeats.
-        auth.store.record_notices_offered()
+        auth.store.record_notices_offered(lambda owner: belongs_here(auth, owner))
 
     if out["status"] == "ok" and not out["messages"] and not out["promoted"]:
         # A pass that did nothing must not read as a success. This tool is
@@ -462,7 +462,7 @@ def _locked_pass(auth, cb) -> dict:
     # is retired by exhausting its offer budget and by nothing else.
     # reconcile_stage runs with notify False from this point on, so nothing
     # this pass produces can also land in the notice file.
-    for notice in auth.store.peek_notices():
+    for notice in auth.store.peek_notices(lambda owner: belongs_here(auth, owner)):
         _add(out, notice)
 
     outcome, message = reconcile_stage(auth, cb)

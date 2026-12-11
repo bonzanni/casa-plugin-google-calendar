@@ -354,8 +354,9 @@ class TokenStore:
     # outcome (a settlement whose ack failed, settled again next startup) is a
     # no-op instead of a second identical sentence.
 
-    def queue_notice(self, key: str, message: str) -> None:
-        """Durably record a user-facing outcome, at most once per `key`.
+    def queue_notice(self, key: str, message: str, owner: dict | None = None) -> None:
+        """Durably record a user-facing outcome, at most once per `key`, for
+        the session `owner` (auth.owner_of) whose recovery reached it.
 
         Callers MUST write the notice BEFORE the ack it describes: the ack is a
         settlement receipt that tears the flow down, so a notice written after
@@ -367,19 +368,20 @@ class TokenStore:
             return
         self._dir.mkdir(parents=True, exist_ok=True)
         self._write_records(
-            records + [{"key": key, "message": message, "offered": 0}]
+            records + [{"key": key, "message": message, "offered": 0, "owner": owner}]
         )
 
-    def peek_notices(self) -> list[str]:
-        """Every notice still owed the user. Removes nothing, counts nothing.
+    def peek_notices(self, mine=lambda owner: True) -> list[str]:
+        """Every notice still owed the user, of those whose owner `mine`
+        accepts. Removes nothing, counts nothing.
 
         Read must not be destructive: the caller may still fail before it has
         delivered what it read. Call under the collect lock.
         """
         return [r["message"] for r in self._load_records()
-                if r["offered"] < NOTICE_OFFER_LIMIT]
+                if r["offered"] < NOTICE_OFFER_LIMIT and mine(r["owner"])]
 
-    def record_notices_offered(self) -> None:
+    def record_notices_offered(self, mine=lambda owner: True) -> None:
         """Count one offer against every notice a completed pass returned, and
         retire those that have now been offered NOTICE_OFFER_LIMIT times.
 
@@ -391,7 +393,8 @@ class TokenStore:
         if not records:
             return
         for record in records:
-            record["offered"] += 1
+            if mine(record["owner"]):
+                record["offered"] += 1
         self._write_records(
             [r for r in records if r["offered"] < NOTICE_OFFER_LIMIT]
         )
@@ -421,6 +424,8 @@ class TokenStore:
                 # at-least-once bias says re-offer, never silently retire.
                 "offered": offered if isinstance(offered, int)
                 and not isinstance(offered, bool) and offered >= 0 else 0,
+                # Read through auth.belongs_here; a notice from 0.1.0 has none.
+                "owner": item.get("owner") if isinstance(item.get("owner"), dict) else None,
             })
         return out
 

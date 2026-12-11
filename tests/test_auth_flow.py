@@ -1184,6 +1184,25 @@ def test_a_committed_sign_in_of_another_session_is_neither_activated_nor_acked(w
     assert new.active_token == "rt-N" and world.cb.acked == ["h1"] and out["promoted"]
 
 
+@pytest.mark.parametrize("settled", ["connected", "dropped"])
+def test_a_notice_is_delivered_only_to_the_session_it_is_for(world, monkeypatch, settled):
+    """The new client's session settled its retained stage in a recovery, with
+    nobody listening, so the sentence waits in the notice file. A signed-out
+    session of the old client does not receive it, nor use up its offers."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N", owner=NEW_CLIENT)
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"
+    world.google.retryable = False
+    world.google.withholds_account = settled == "dropped"
+    recover(new, world.cb)
+    notice = f"Google Calendar connected as {OP}." if settled == "connected" else NO_ACCOUNT_TEXT
+    old = _session(world, monkeypatch)
+    for _ in range(3):
+        assert notice not in collect_pass(old, world.cb)["messages"]
+    assert notice in collect_pass(new, world.cb)["messages"]
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):
