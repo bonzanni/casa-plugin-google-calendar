@@ -4,7 +4,7 @@ Gives the agent (casa's resident assistant) access to the user's Google Calendar
 
 ## Prerequisites
 
-- Google Cloud project with the **Google Calendar API** and the **Google Calendar MCP API** enabled, used by this plugin alone (see Step 2)
+- Google Cloud project with the **Google Calendar API** and the **Google Calendar MCP API** enabled; it can be the project that holds the Gmail and Drive plugins' OAuth clients (see Step 2)
 - An OAuth 2.0 client of type **Web application** — not Desktop app (see below). The consent screen's **user type** depends on your account, and only one of the two is ever selectable: see Step 2.
 - A casa deployment with `public_url` set to a public `https://` origin, and the plugin assigned to an agent that can reach it (Step 3)
 - **Casa 0.344.0 or later.** An older Casa either refuses this plugin's manifest or lacks the sign-in link delivery, the two-choice erase at uninstall or the `read` profile described below.
@@ -27,7 +27,7 @@ Setup spans two systems: the Google Cloud project (OAuth client) and the casa de
 
 ### 2. Create a Web application OAuth client
 
-Use a Google Cloud project of this plugin's own. Sharing the Gmail plugin's OAuth client is not supported: a withdrawal at Google reaches every client of a project, so a sign-in withdrawn for one plugin would take the other's with it.
+The OAuth client can live in the same Google Cloud project as the Gmail and Drive plugins' clients (one consent screen, one audience setting), each plugin with a client of its own. The plugin never asks Google to revoke a sign-in: a revocation reaches every client of the project, so it would sign the other plugins out too.
 
 1. Navigate to **[console.cloud.google.com/auth/clients](https://console.cloud.google.com/auth/clients)** — this page replaced the old "APIs & Services → Credentials" location.
 2. Click **Create client**.
@@ -108,10 +108,12 @@ If `setup_google_calendar` returns a `redirect_uri` that doesn't match what's re
 
 ### Rotating credentials
 
-- **Changing `GOOGLE_CALENDAR_USER_EMAIL`** invalidates the stored credential by design: when it loads the stored credential, the plugin refuses to serve a calendar that doesn't match the configured email, so a stored token for the old address is treated as unusable. Re-run the authorization flow (Step 4) after changing this value.
+- **Changing `GOOGLE_CALENDAR_USER_EMAIL`** invalidates the stored credential by design: when it loads the stored credential, the plugin refuses to serve a calendar that doesn't match the configured email, so a stored token for the old address is treated as unusable. After changing this value, start a **new session** so the plugin's server reads it (a session started before the change keeps the old address and leaves the new address's sign-in alone), then re-run the authorization flow (Step 4).
 - **Rotating the OAuth client** (new Client ID/Secret) requires exactly one re-authorization — update `GOOGLE_CALENDAR_CLIENT_ID` / `GOOGLE_CALENDAR_CLIENT_SECRET` in casa's plugin env, start a **new session** so the plugin's server is spawned with the corrected values (it reads them once at startup; a full plugin restart also works), then run `setup_google_calendar` again. Rotating only the **secret** of the same client does not: a refresh token is tied to the client ID, so once the new secret is in place the existing connection resumes untouched. Between the rotation and the update the plugin reports a configuration problem rather than a revoked connection, and keeps the credential — see Troubleshooting.
 
 ### Updating an already-connected install
+
+0.1.1 stops the plugin from ever asking Google to revoke a sign-in: a revocation ends the sign-ins of every plugin in the same Google Cloud project. **Erase everything** deletes the stored sign-in, and a sign-in with the wrong account, or one a new sign-in replaces, is deleted. A file `withdraw.json` left by 0.1.0 is no longer read; the next erase of either kind deletes it. A sign-in link is now collected only by a plugin process configured for the address it was made for. No new sign-in is needed.
 
 Updating the plugin on a working system does not disturb the connection, and does not need a re-authorization. The refresh token is kept in `CLAUDE_PLUGIN_DATA`, which is casa's persistent plugin-data directory for a role-assigned plugin — the update replaces the plugin artifact, and the credential is not in it. This plugin also declares a callback and **no triggers**, so an update re-mints no per-trigger secret that could reach the stored grant (a callback declaration carries no secret at all, and its consent ack survives an update that leaves `casa.callbacks` unchanged).
 
