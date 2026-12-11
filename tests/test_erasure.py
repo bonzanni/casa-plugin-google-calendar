@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 import erasure
-from auth_flow import LOCK_NAME, OLD_SIGN_IN_TEXT, collect_lock, collect_pass
+from auth_flow import LOCK_NAME, OLD_SIGN_IN_TEXT, collect_lock, collect_pass, recover
 from token_store import ACTIVE_NAME, EPOCH_NAME, NOTICE_NAME, STAGED_NAME, WITHDRAW_NAME, Credential, TokenStore
 
 OP = "operator@example.com"
@@ -198,6 +198,39 @@ def test_a_collection_stopped_at_the_held_stage_then_retried_leaves_the_full_era
     monkeypatch.setattr(world, "revoke", real)
     assert collect_pass(world.auth, world.cb, revoke=world.revoke)["promoted"]            # the retry, from Casa's journal
     assert erase(world)["erasure"] == "complete" and not world.google.works("rt-S") and not world.google.works("rt-A")
+
+
+@pytest.mark.parametrize("slot", ["active", "staged"])
+def test_a_token_this_client_cannot_refresh_is_withdrawn_and_the_next_full_erase_revokes_it(world, slot):
+    """`invalid_grant` is also Google's answer to a client the token was not
+    issued to (a changed client id): the token still works for its own client."""
+    world.connect("rt-A") if slot == "active" else world.stage("rt-A")
+    world.google.other_clients = {"rt-A"}
+    world.configure(OP)                                                                   # the restart with the other client
+    recover(world.auth, world.cb, revoke=world.revoke)
+    assert world.store.load_stored(slot) is None and world.withdrawn() == ["rt-A"] and world.google.works("rt-A")
+    assert erase(world)["erasure"] == "complete" and world.revoke.calls == ["rt-A"] and not world.google.works("rt-A")
+    assert left(world) == sorted([LOCK_NAME, EPOCH_NAME])
+
+
+def test_an_erase_after_a_sign_in_that_expired_is_still_complete(world):
+    world.connect("rt-A")
+    world.google.revoke("rt-A")                                                           # nothing is live at Google
+    world.configure(OP)
+    recover(world.auth, world.cb, revoke=world.revoke)
+    assert world.store.load_stored("active") is None and world.withdrawn() == ["rt-A"]
+    assert erase(world)["erasure"] == "complete" and world.revoke.answers == ["already_invalid"]
+    assert left(world) == sorted([LOCK_NAME, EPOCH_NAME])
+
+
+def test_a_withdrawal_that_cannot_be_written_leaves_the_stored_sign_in_where_it_is(world, monkeypatch):
+    world.connect("rt-A")
+    world.google.other_clients = {"rt-A"}
+    world.configure(OP)
+    monkeypatch.setattr(world.store, "add_withdrawal", Mock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError):
+        recover(world.auth, world.cb, revoke=world.revoke)
+    assert world.store.load_stored("active").refresh_token == "rt-A"
 
 
 def test_an_unreadable_sign_in_file_is_kept_and_the_erase_is_incomplete(world):

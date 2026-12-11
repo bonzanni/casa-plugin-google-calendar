@@ -69,6 +69,7 @@ def world(tmp_path, monkeypatch):
             self.identity_calls = []
             self.retryable = False            # False, True for every token, or a set of tokens
             self.withholds_account = False
+            self.other_clients = set()        # tokens another OAuth client was issued: invalid_grant here, live at Google
 
         def issue(self, token, account):
             self._account[token] = account
@@ -87,7 +88,7 @@ def world(tmp_path, monkeypatch):
 
         def refresh_and_verify(self, token):
             self.identity_calls.append(token)
-            if not self.works(token):
+            if not self.works(token) or token in self.other_clients:
                 raise auth.RefreshTerminal("invalid_grant")
             if self.retryable is True or (self.retryable and token in self.retryable):
                 raise auth.RefreshRetryable("unavailable")
@@ -96,7 +97,7 @@ def world(tmp_path, monkeypatch):
             return self._account[token]
 
         def _refresh(self, token, scopes):
-            if not self.works(token):
+            if not self.works(token) or token in self.other_clients:
                 raise auth.RefreshTerminal("invalid_grant")
             return MagicMock(token="at", valid=True)
 

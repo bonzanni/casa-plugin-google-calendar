@@ -1249,7 +1249,7 @@ def test_a_new_configured_account_replaces_the_old_ones_sign_in(world):        #
 
 
 @pytest.mark.parametrize("case, withdrawn, revoked", [
-    ("missing_scopes", ["rt-staged"], []), ("terminal", [], []), ("no_account", ["rt-staged"], []),
+    ("missing_scopes", ["rt-staged"], []), ("terminal", ["rt-staged"], []), ("no_account", ["rt-staged"], []),
     ("wrong_account", [], ["rt-staged"]), ("wrong_account_revoke_fails", ["rt-staged"], ["rt-staged"])])
 def test_a_stage_that_is_not_connected_is_given_up_as_its_verdict_says(world, case, withdrawn, revoked):
     world.stage(scopes=FULL[:-1] if case == "missing_scopes" else FULL, account=JO if case.startswith("wrong") else OP)

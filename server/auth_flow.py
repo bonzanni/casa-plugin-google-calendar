@@ -285,8 +285,9 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
         """
         if staged.verdict is None:
             auth.store.record_verdict(staged.flow, disposition, message, account)
-        if disposition != "terminal":                                 # Google called a terminal token dead
-            give_up(auth, staged.refresh_token, account, revoke=revoke)
+        # A terminal token too: `invalid_grant` may only mean this client is
+        # not the one it was issued to, and then it still works for that one.
+        give_up(auth, staged.refresh_token, account, revoke=revoke)
         if notify:
             auth.store.queue_notice(f"{staged.flow}:{disposition}", message)
         cb.ack(staged.flow)
