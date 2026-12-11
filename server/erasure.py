@@ -34,8 +34,8 @@ back to 0 would bring every link from before the erase back into use.
 
 Both run under the collect lock from the first step to the end of the walk,
 so no collect pass or recovery stages or promotes a token in between. A lock
-that stays busy is an incomplete erasure that changed nothing. An erase stops
-new calls, not a Google call already in progress in another process.
+that stays busy is an incomplete erasure that changed nothing. The full erase
+stops new calls, not a Google call already in progress in another process.
 
 Casa's callback attempts are not touched: the epoch covers them.
 
