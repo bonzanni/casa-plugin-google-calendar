@@ -216,13 +216,6 @@ class CalendarAuth:
         try:
             refreshed = self._refresh(cred.refresh_token, cred.scopes)
         except RefreshTerminal as exc:
-            # Into the withdrawal set BEFORE the file goes: `invalid_grant` is
-            # also Google's answer to a client other than the one the token
-            # was issued to (a rotated GOOGLE_CALENDAR_CLIENT_ID), and that
-            # token still works for its own client. The next full erase
-            # revokes the set. Not caught: a set that cannot be written leaves
-            # the sign-in where it is and stops the step.
-            self.store.add_withdrawal(cred.refresh_token, cred.account)
             print(f"Google Calendar plugin: the stored sign-in is no longer valid "
                   f"({exc}); token removed. Run setup_google_calendar.",
                   file=sys.stderr)

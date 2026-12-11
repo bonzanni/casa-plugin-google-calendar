@@ -6,17 +6,17 @@ OAuth protocol, `token_store` owns durability, `casa_callback` owns the spool.
 
 What is accepted, and not handled here:
 
+- No token is ever revoked at Google (#3): Google's revoke endpoint ends
+  every client of the Google Cloud project, the Gmail and Drive plugins'
+  sign-ins included. A token the plugin lets go of is deleted, and stays
+  valid at Google until it goes six months unused or the access is removed
+  at https://myaccount.google.com/permissions.
 - A `stage()` that fails after the exchange leaves the token unrecorded. It
-  may be in the write's temp file, which a full erase revokes and the next
+  may be in the write's temp file, which a full erase deletes and the next
   `stage()` overwrites.
 - A process stopped between Google's answer to the exchange and `stage()`'s
-  first write loses that token, as in Gmail. Every OAuth client holds a
-  just-issued token only in memory there: the code is spent, nothing names
-  the token, and a later full erase can report complete while it works. The
-  permissions page every erase report names is the operator's check. A record
-  of an exchange in progress was declined: a spent code cannot tell whether a
-  token was issued, so the record would keep every later erase incomplete
-  with no way out but that page.
+  first write loses that token, as in Gmail: the code is spent and nothing
+  names the token.
 - A damaged stored file holds no token anybody can read.
 - A sign-in Google cannot verify for five minutes is dropped, also when
   Google was only out of reach.
@@ -27,14 +27,10 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import json
 import os
 import secrets
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -57,8 +53,6 @@ WRONG_ACCOUNT_TEXT = ("That sign-in was made by {account}, but this plugin was c
                       "the configured account.")
 NO_ACCOUNT_TEXT = ("Google did not say which account signed in, so it was not connected. "
                    "Run setup_google_calendar and sign in with the configured account.")
-
-REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 
 
 class MalformedCallback(ValueError):
@@ -154,56 +148,6 @@ def attempt_epoch(rec: dict) -> int:
     return 0
 
 
-def revoke_token(token: str, timeout: float = 15.0) -> tuple[str, str]:
-    """Ask Google to revoke `token`: ``(outcome, detail)``.
-
-    ``revoked`` on 200. ``already_invalid`` on 400 ``invalid_token`` — Google's
-    answer for a token that is revoked or expired, so no grant is live either
-    way. Everything else, transport failures included, is ``failed``: the grant
-    may still be live, and only a confirmed answer may say otherwise.
-    """
-    body = urllib.parse.urlencode({"token": token}).encode()
-    req = urllib.request.Request(REVOKE_URI, data=body, method="POST")
-    req.add_header("Content-Type", "application/x-www-form-urlencoded")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            status = resp.status
-    except urllib.error.HTTPError as exc:
-        try:
-            parsed = json.loads(exc.read().decode())
-        except Exception:
-            parsed = None
-        code = parsed.get("error") if isinstance(parsed, dict) else None
-        if exc.code == 400 and code == "invalid_token":
-            return "already_invalid", ""
-        return "failed", f"Google answered {exc.code} {code or ''}".strip()
-    except (urllib.error.URLError, OSError) as exc:
-        return "failed", f"could not reach Google ({exc})"
-    if status == 200:
-        return "revoked", ""
-    return "failed", f"Google answered {status}"
-
-
-def give_up(auth, token: str, account: str | None, *, revoke) -> None:
-    """The one rule for a token the plugin lets go of.
-
-    The configured account's token, or one whose account is not known, goes
-    into the withdrawal set and is NOT revoked here: a revoke may withdraw the
-    whole grant, and so end a sign-in that is in use. The full erase revokes
-    the set. Another account's token is revoked once, now; it goes into the
-    set only when that revoke fails.
-
-    Nothing is caught: a set that cannot be written stops the step. Call under
-    the collect lock.
-    """
-    if not account or account.lower() == auth.subject_email.lower():
-        auth.store.add_withdrawal(token, account)
-        return
-    outcome, _detail = revoke(token)
-    if outcome == "failed":
-        auth.store.add_withdrawal(token, account)
-
-
 def start(auth, cb) -> dict:
     """Mint a state into the spool and build the Google authorization URL.
 
@@ -239,7 +183,7 @@ def start(auth, cb) -> dict:
     }
 
 
-def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str, str]:
+def reconcile_stage(auth, cb, notify: bool = False) -> tuple[str, str]:
     """Step 0. Resolve the single staged slot before any attempt is considered.
 
     A stage does not only appear after a crash — a userinfo timeout leaves one
@@ -249,8 +193,8 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
     Returns (outcome, message) with outcome in {none, promoted, settled, retain}.
 
     A stage that is not connected is dropped in one fixed order: its verdict
-    is written on it, its token is given up, the notice is queued, the flow is
-    acked, the stage is discarded. A process stopped anywhere in that order
+    is written on it, the notice is queued, the flow is acked, the stage is
+    discarded, its token with it. A process stopped anywhere in that order
     finds the verdict on its next pass and finishes the same decision without
     asking Google again, whose second answer could differ.
 
@@ -259,10 +203,7 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
     recovery), every message that accompanies an ack is persisted BEFORE that
     ack, so a later collect can still say what happened. `collect_pass` relays
     its own return value, so it leaves notify False.
-
-    `revoke=None` means `revoke_token`, looked up when this runs.
     """
-    revoke = revoke if revoke is not None else revoke_token
     staged = auth.store.load_staged()
     if staged is None or not staged.flow:
         return "none", ""
@@ -274,7 +215,7 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
         return "none", ""
 
     def drop(disposition: str, message: str, account: str | None = None) -> tuple[str, str]:
-        """Verdict, give_up, notice, ack, discard: in that order.
+        """Verdict, notice, ack, discard: in that order.
 
         The notice is keyed by flow + disposition, and not by chance: an ack
         that fails leaves the stage in place, so the next recovery reaches
@@ -285,9 +226,6 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
         """
         if staged.verdict is None:
             auth.store.record_verdict(staged.flow, disposition, message, account)
-        # A terminal token too: `invalid_grant` may only mean this client is
-        # not the one it was issued to, and then it still works for that one.
-        give_up(auth, staged.refresh_token, account, revoke=revoke)
         if notify:
             auth.store.queue_notice(f"{staged.flow}:{disposition}", message)
         cb.ack(staged.flow)
@@ -332,13 +270,6 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
     if account.lower() != auth.subject_email.lower():
         return drop("wrong_account", WRONG_ACCOUNT_TEXT.format(account=account, configured=auth.subject_email), account)
 
-    # The stored sign-in this one replaces is given up BEFORE its file is
-    # overwritten: afterwards nothing would name its token. Read whatever its
-    # epoch, since promote overwrites the file whatever its epoch.
-    replaced = auth.store.load_stored("active")
-    if replaced is not None and replaced.refresh_token != staged.refresh_token:
-        give_up(auth, replaced.refresh_token, replaced.account, revoke=revoke)
-
     try:
         committed = auth.store.promote(staged.flow, account)
     except StagedFlowMismatch as exc:
@@ -362,7 +293,7 @@ def reconcile_stage(auth, cb, notify: bool = False, *, revoke=None) -> tuple[str
     return "promoted", message
 
 
-def recover(auth, cb, wait: float = 0.0, *, revoke=None) -> str:
+def recover(auth, cb, wait: float = 0.0) -> str:
     """Read env, load the active credential, then reconcile any stage — all
     under the lock, as ONE unit.
 
@@ -389,10 +320,7 @@ def recover(auth, cb, wait: float = 0.0, *, revoke=None) -> str:
     A sign-in file that cannot be read is not swallowed into "error": the call
     stops with SignInUnreadable, whose text is READ_FAULT_TEXT. Only the erase
     carries on past one.
-
-    `revoke=None` means `revoke_token`, looked up when this runs.
     """
-    revoke = revoke if revoke is not None else revoke_token
     auth.read_env()
     with collect_lock(auth.store.dir, wait) as acquired:
         if not acquired:
@@ -405,7 +333,7 @@ def recover(auth, cb, wait: float = 0.0, *, revoke=None) -> str:
             # settle — is acked, and casa's ack tears the attempt down, so the
             # next collect_pass would find nothing left to report. The notice
             # is what carries the outcome into that call.
-            outcome, _message = reconcile_stage(auth, cb, notify=True, revoke=revoke)
+            outcome, _message = reconcile_stage(auth, cb, notify=True)
         except SignInUnreadable:
             raise
         except Exception as exc:
@@ -463,18 +391,15 @@ def _obtain_result(cb, rec, active):
     return "record", held
 
 
-def collect_pass(auth, cb, *, revoke=None) -> dict:
+def collect_pass(auth, cb) -> dict:
     """Collect and settle every callback result waiting for this plugin.
 
     Idempotent by contract — casa may nudge more than once.
-
-    `revoke=None` means `revoke_token`, looked up when this runs.
     """
-    revoke = revoke if revoke is not None else revoke_token
     with collect_lock(auth.store.dir) as acquired:
         if not acquired:
             return {"status": "busy", "messages": [], "promoted": False}
-        out = _locked_pass(auth, cb, revoke=revoke)
+        out = _locked_pass(auth, cb)
         # Only here: the pass returned normally, so `out` really does carry
         # every notice the peek handed over, and this offer of it counts.
         # Counting at the peek instead would let any failure below — a raising
@@ -508,7 +433,7 @@ def _add(out: dict, message: str) -> None:
         out["messages"].append(message)
 
 
-def _locked_pass(auth, cb, *, revoke) -> dict:
+def _locked_pass(auth, cb) -> dict:
     """The pass proper, run under the collect lock.
 
     Every `return` here is a normal return whose `messages` carry the peeked
@@ -527,7 +452,7 @@ def _locked_pass(auth, cb, *, revoke) -> dict:
     for notice in auth.store.peek_notices():
         _add(out, notice)
 
-    outcome, message = reconcile_stage(auth, cb, revoke=revoke)
+    outcome, message = reconcile_stage(auth, cb)
     if message:
         _add(out, message)
     if outcome == "retain":
@@ -610,27 +535,9 @@ def _locked_pass(auth, cb, *, revoke) -> dict:
             cb.ack(h)
             continue
 
-        # Whatever the staged slot still holds is given up HERE: with the
-        # redirect resolved and a usable code in hand, and before that code is
-        # spent. Not later, just before stage(): a stop there (another
-        # account's revoke can take 15 s), or a set that cannot be written,
-        # would lose the fresh token, its code spent and nothing naming it.
-        # Not earlier: a denied or malformed callback, or a result that is
-        # not there yet, ends the attempt without an exchange, and a give_up
-        # there would withdraw the held grant and then say "Nothing has
-        # changed." The slot can hold only a file stage() will overwrite (a
-        # stage of an older epoch that an erase kept, or one reconcile_stage
-        # does not see), because a stage reconcile_stage keeps ends the pass
-        # before any later result. A give_up that fails stops the step with
-        # the code unspent, so the retry works: the result it collected is
-        # read again from casa's journal (cb.held).
+        # The staged slot can still hold a file here, a stage of an older
+        # epoch that an erase hid: stage() overwrites it, token and all.
         redirect_uri = cb.resolve().redirect_uri
-        held = auth.store.load_stored("staged")
-        if held is not None:
-            # A wrong_account stage keeps its account only in its verdict.
-            give_up(auth, held.refresh_token,
-                    held.account or (held.verdict or {}).get("account"), revoke=revoke)
-
         try:
             token = auth.exchange_code(code, redirect_uri)
         except ExchangeTerminal as exc:
@@ -671,7 +578,7 @@ def _locked_pass(auth, cb, *, revoke) -> dict:
 
         auth.store.stage(token["refresh_token"], h, rec.get("minted_ts"),
                          tuple(str(token.get("scope") or "").split()))
-        stage_outcome, stage_message = reconcile_stage(auth, cb, revoke=revoke)
+        stage_outcome, stage_message = reconcile_stage(auth, cb)
         if stage_message:
             _add(out, stage_message)
         if stage_outcome == "promoted":

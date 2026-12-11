@@ -10,14 +10,12 @@ Every write is atomic and crash-durable — temp file, fsync, os.replace, fsync
 the directory — because casa's ack is a strict-fsync settlement receipt and
 treats the consumer's store as already committed.
 
-Three more things live beside the two slots. The sign-in epoch is a counter a
+Two more things live beside the two slots. The sign-in epoch is a counter a
 full erase raises: a stage and a stored sign-in carry the epoch they were made
 in, and `load_active` / `load_staged` return only the current epoch's, so
 nothing from before an erase is served or promoted after it. A stage's verdict
 records, on the stage itself, the decision not to connect it, so a restart
-finishes that decision and asks nobody again. The withdrawal set names every
-token the plugin stopped using without Google's confirmation that it is
-revoked, for the full erase to revoke.
+finishes that decision and asks nobody again.
 
 A file that is there and cannot be read is never treated as an empty one: the
 readers raise SignInUnreadable.
@@ -35,7 +33,6 @@ ACTIVE_NAME = "oauth_token.json"
 STAGED_NAME = "oauth_token.staged.json"
 NOTICE_NAME = "pending_notices.json"
 EPOCH_NAME = "sign_in_epoch"          # an integer; 0 when absent; no erase deletes it
-WITHDRAW_NAME = "withdraw.json"       # {"v": 1, "tokens": [{"token": str, "account": str or null}]}
 SCHEMA_VERSION = 3
 
 READ_FAULT_TEXT = ("A Google Calendar sign-in file could not be read just now, so this step stopped. "
@@ -53,9 +50,9 @@ class StagedFlowMismatch(RuntimeError):
 
 
 class SignInUnreadable(OSError):
-    """A sign-in file is there and the read failed. Not "no sign-in": the file
-    may hold a live grant, so the step that needed it stops. str() is always
-    READ_FAULT_TEXT, whatever it was given."""
+    """A sign-in file is there and the read failed. Not "no sign-in", so the
+    step that needed it stops instead of starting a new sign-in over it. str()
+    is always READ_FAULT_TEXT, whatever it was given."""
 
     def __init__(self, *args):
         super().__init__(READ_FAULT_TEXT)
@@ -182,39 +179,10 @@ class TokenStore:
         self._staged = self._dir / STAGED_NAME
         self._notices = self._dir / NOTICE_NAME
         self._epoch = self._dir / EPOCH_NAME
-        self._withdraw = self._dir / WITHDRAW_NAME
 
     @property
     def dir(self) -> Path:
         return self._dir
-
-    def credential_files(self) -> dict[str, str | None]:
-        """Every credential file on disk -> its refresh token, or None when the
-        file is there but is not a readable credential.
-
-        Covers the active and staged slots AND their write temporaries: a write
-        interrupted between fsync and rename leaves a whole token there. None
-        is deliberately not "no token": a file that cannot be read, or cut
-        short, may hold a live grant or part of one, and nothing in it can
-        prove otherwise. Only a missing file is absent.
-        """
-        found: dict[str, str | None] = {}
-        for slot in (self._active, self._staged):
-            for path in (slot, _tmp_path(slot)):
-                try:
-                    raw = path.read_bytes()
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    found[path.name] = None
-                    continue
-                try:
-                    parsed = json.loads(raw)
-                except ValueError:
-                    parsed = None
-                token = parsed.get("refresh_token") if isinstance(parsed, dict) else None
-                found[path.name] = token if isinstance(token, str) and token else None
-        return found
 
     # ── The sign-in epoch ──────────────────────────────────────────────────
     # A full erase raises it. Nothing made in an earlier epoch is used again:
@@ -343,60 +311,6 @@ class TokenStore:
         except FileNotFoundError:
             return
         _fsync_dir(self._dir)
-
-    # ── The withdrawal set ─────────────────────────────────────────────────
-    # Every token the plugin stopped using without Google's confirmation that
-    # it is revoked. The full erase revokes each and drops it. One entry per
-    # token; the account is the one Google named for it, None when it named
-    # none. The caller holds collect.lock.
-
-    def withdrawals(self) -> list[dict]:
-        """`[{"token", "account"}]`; [] when the file is absent.
-
-        SignInUnreadable when the file is there and the read failed: an empty
-        answer would let add_withdrawal overwrite tokens that are still live.
-        Content that is not the set is [], as in `_read`: nothing in it can be
-        read.
-        """
-        try:
-            raw = json.loads(self._withdraw.read_text())
-        except FileNotFoundError:
-            return []
-        except OSError as exc:
-            raise SignInUnreadable() from exc
-        except ValueError:
-            return []
-        items = raw.get("tokens") if isinstance(raw, dict) else None
-        if not isinstance(items, list):
-            return []
-        out = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            token, account = item.get("token"), item.get("account")
-            if not isinstance(token, str) or not token:
-                continue
-            out.append({"token": token,
-                        "account": account if isinstance(account, str) else None})
-        return out
-
-    def add_withdrawal(self, token: str, account: str | None = None) -> None:
-        """Add `token` to the set; a token already in it stays as it is."""
-        entries = self.withdrawals()
-        if any(entry["token"] == token for entry in entries):
-            return
-        self._write_withdrawals(entries + [{"token": token, "account": account}])
-
-    def drop_withdrawal(self, token: str) -> None:
-        """Take `token` out of the set."""
-        entries = self.withdrawals()
-        kept = [entry for entry in entries if entry["token"] != token]
-        if len(kept) != len(entries):
-            self._write_withdrawals(kept)
-
-    def _write_withdrawals(self, entries: list[dict]) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
-        _durable_write(self._withdraw, {"v": 1, "tokens": entries})
 
     # ── Pending user-facing notices ────────────────────────────────────────
     # A flow can be resolved with nobody listening — startup recovery settles

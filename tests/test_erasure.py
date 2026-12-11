@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 import erasure
-from auth_flow import LOCK_NAME, OLD_SIGN_IN_TEXT, collect_lock, collect_pass, recover
+from auth_flow import LOCK_NAME, OLD_SIGN_IN_TEXT, collect_lock, collect_pass
 from token_store import ACTIVE_NAME, EPOCH_NAME, NOTICE_NAME, STAGED_NAME, Credential, TokenStore
 
 OP = "operator@example.com"
@@ -122,16 +122,6 @@ def test_after_an_erase_an_old_link_connects_nothing_and_a_new_one_connects(worl
     world.attempt("h2", token="rt-B")
     out = collect_pass(world.auth, world.cb)
     assert out["promoted"] and world.store.load_active().refresh_token == "rt-B"
-
-
-def test_a_withdrawal_that_cannot_be_written_leaves_the_stored_sign_in_where_it_is(world, monkeypatch):
-    world.connect("rt-A")
-    world.google.other_clients = {"rt-A"}
-    world.configure(OP)
-    monkeypatch.setattr(world.store, "add_withdrawal", Mock(side_effect=OSError("disk full")))
-    with pytest.raises(OSError):
-        recover(world.auth, world.cb, revoke=world.revoke)
-    assert world.store.load_stored("active").refresh_token == "rt-A"
 
 
 def test_an_unreadable_sign_in_file_is_deleted_and_the_erase_is_complete(world):

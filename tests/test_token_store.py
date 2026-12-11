@@ -6,7 +6,7 @@ import pytest
 import stat
 from pathlib import Path
 
-from token_store import (EPOCH_NAME, READ_FAULT_TEXT, STAGED_NAME, WITHDRAW_NAME, SignInUnreadable,
+from token_store import (EPOCH_NAME, READ_FAULT_TEXT, STAGED_NAME, SignInUnreadable,
                          StagedFlowMismatch, TokenStore)
 
 OP = "operator@example.com"
@@ -342,7 +342,7 @@ def test_malformed_scopes_load_as_empty(tmp_path):
     assert store(tmp_path).load_active().scopes == ()
 
 
-# ── The sign-in epoch, a stage's verdict and the withdrawal set ────────────
+# ── The sign-in epoch and a stage's verdict ───────────────────────────────
 
 def refuse(monkeypatch, name):
     """Reading a file called `name` fails as a file the process may not read
@@ -421,29 +421,3 @@ def test_record_verdict_keeps_every_field_and_adds_the_verdict(tmp_path):
     assert TokenStore(str(tmp_path)).load_staged() == after
     with pytest.raises(StagedFlowMismatch):
         s.record_verdict("b" * 64, "no_account", "m")
-
-
-def test_the_withdrawal_set_holds_each_token_once(tmp_path):
-    s = store(tmp_path)
-    assert s.withdrawals() == []
-    s.add_withdrawal("rt-1")
-    s.add_withdrawal("rt-1", "jo@example.org")
-    s.add_withdrawal("rt-2", "jo@example.org")
-    s.add_withdrawal("rt-3")                                 # a second grant whose account Google did not name
-    assert TokenStore(str(tmp_path)).withdrawals() == [{"token": "rt-1", "account": None},
-                                                      {"token": "rt-2", "account": "jo@example.org"},
-                                                      {"token": "rt-3", "account": None}]
-    assert json.loads((tmp_path / WITHDRAW_NAME).read_text())["v"] == 1
-    s.drop_withdrawal("rt-1")
-    assert TokenStore(str(tmp_path)).withdrawals() == [{"token": "rt-2", "account": "jo@example.org"},
-                                                      {"token": "rt-3", "account": None}]
-
-
-def test_a_withdrawal_set_that_cannot_be_read_is_not_an_empty_one(tmp_path, monkeypatch):
-    s = store(tmp_path)
-    s.add_withdrawal("rt-1")
-    refuse(monkeypatch, WITHDRAW_NAME)
-    with pytest.raises(SignInUnreadable):
-        s.withdrawals()
-    with pytest.raises(SignInUnreadable):
-        s.add_withdrawal("rt-2")
