@@ -76,14 +76,10 @@ class Credential:
     # Staged record only: {"disposition", "message", "account"}, the decision
     # not to connect this stage.
     verdict: dict | None = None
-    # Staged record only: the configured address the link was minted for, so
-    # only a process configured for it settles the stage; None for a link
-    # that names none.
-    bound: str | None = None
-    # The OAuth client ID the token was issued to (stage() records it,
-    # promote keeps it); None for a record from 0.1.0, read as before. A
-    # process configured for another client leaves the credential alone.
-    client: str | None = None
+    # The session that made it: {"address", "client"}, its configured address
+    # and OAuth client ID (auth.owner_of). stage() records it, promote keeps
+    # it; None for a record from 0.1.0. Another session leaves it alone.
+    owner: dict | None = None
 
 
 def _tmp_path(path: Path) -> Path:
@@ -163,8 +159,7 @@ def _read(path: Path) -> Credential | None:
         epoch=epoch if type(epoch) is int else 0,
         staged_ts=float(staged_ts) if _is_number(staged_ts) else 0.0,
         verdict=_read_verdict(raw.get("verdict")),
-        bound=raw.get("bound") if isinstance(raw.get("bound"), str) else None,
-        client=raw.get("client") if isinstance(raw.get("client"), str) else None,
+        owner=raw.get("owner") if isinstance(raw.get("owner"), dict) else None,
     )
 
 
@@ -179,8 +174,7 @@ def _staged_payload(cred: Credential) -> dict:
         "staged_ts": cred.staged_ts,
         "epoch": cred.epoch,
         "verdict": cred.verdict,
-        "bound": cred.bound,
-        "client": cred.client,
+        "owner": cred.owner,
     }
 
 
@@ -243,13 +237,13 @@ class TokenStore:
         return self._load_current("staged")
 
     def stage(self, refresh_token: str, flow: str, minted_ts: float | None,
-              scopes: tuple[str, ...], bound: str | None = None, client: str | None = None) -> None:
+              scopes: tuple[str, ...], owner: dict | None = None) -> None:
         cred = Credential(
             refresh_token, flow,
             # Normalized here, once: casa permits a null mint clock, and a null
             # generation would make the supersession tuple incomparable.
             minted_ts if minted_ts is not None else 0.0,
-            None, tuple(scopes), epoch=self.epoch(), staged_ts=time.time(), bound=bound, client=client)
+            None, tuple(scopes), epoch=self.epoch(), staged_ts=time.time(), owner=owner)
         self._dir.mkdir(parents=True, exist_ok=True)
         _durable_write(self._staged, _staged_payload(cred))
 
@@ -272,7 +266,7 @@ class TokenStore:
             account=account,
             scopes=staged.scopes,
             epoch=staged.epoch,
-            client=staged.client,
+            owner=staged.owner,
         )
         self.write_active(cred)
         self.discard_staged()
@@ -307,7 +301,7 @@ class TokenStore:
             "account": cred.account,
             "scopes": list(cred.scopes),
             "epoch": cred.epoch,
-            "client": cred.client,
+            "owner": cred.owner,
             "committed_ts": time.time(),
         }
         _durable_write(self._active, payload)

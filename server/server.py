@@ -13,12 +13,11 @@ from pydantic.fields import FieldInfo
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from auth import (OTHER_CLIENT_TEXT, CalendarAuth, RefreshConfigError, RefreshRetryable,
-                  RefreshScopeError, RefreshTerminal, SCOPES, from_another_client, missing_scopes)
+from auth import (OTHER_SESSION_TEXT, CalendarAuth, RefreshConfigError, RefreshRetryable,
+                  RefreshScopeError, RefreshTerminal, SCOPES, belongs_here, missing_scopes)
 from auth_flow import collect_pass as _flow_collect
 from auth_flow import start as _flow_start
 from auth_flow import recover as _flow_recover
-from auth_flow import for_another_address
 from casa_callback import CallbackUnavailable, CasaCallback
 from entries import Calendar, Entry, address, own_addresses
 from google_args import ARGUMENTS as GOOGLE_ARGUMENTS
@@ -226,10 +225,10 @@ def _sign_in_waiting() -> bool:
     promotes or discards it) nothing shows that another sign-in is needed, so
     nothing may mint one or ask for one. Post-promote residue (the stage is
     the active flow) is already settled and does not count, and neither does
-    a stage bound to another configured address: another process settles it.
+    another session's stage: that session settles it.
     """
     staged = _auth.store.load_staged()
-    if staged is None or not staged.flow or for_another_address(_auth, staged.bound):
+    if staged is None or not staged.flow or not belongs_here(_auth, staged.owner):
         return False
     active = _auth.store.load_active()
     return active is None or active.flow != staged.flow
@@ -254,8 +253,8 @@ def _require_auth() -> None:
             "google_calendar_auth_collect finishes it."
         )
     stored = _stored_credential()
-    if stored is not None and from_another_client(_auth, stored):
-        raise ValueError(OTHER_CLIENT_TEXT)
+    if stored is not None and not belongs_here(_auth, stored.owner):
+        raise ValueError(OTHER_SESSION_TEXT)
     if stored is not None:
         raise ValueError(
             f"Google Calendar's stored sign-in for {stored.account} is kept, but Google did not "
@@ -454,12 +453,12 @@ def setup_google_calendar() -> str:
     # for: one re-consent link is issued below.
     missing_permissions = None
     failure = None
-    other_client = False
+    other_session = False
     stored = _stored_credential()
-    if stored is not None and from_another_client(_auth, stored):
+    if stored is not None and not belongs_here(_auth, stored.owner):
         # Not probed: this client's answer says nothing about it. Not
         # connected here, so a link is made; signing in replaces it.
-        other_client, stored = True, None
+        other_session, stored = True, None
     if stored is not None:
         failure = _stored_credential_failure(stored)
         if failure is None:
@@ -591,9 +590,9 @@ def setup_google_calendar() -> str:
             "once; the user should open it and leave every permission ticked. "
             f"{result['instructions']}"
         )
-    if other_client:
+    if other_session:
         result["status"] = "reauthorization_needed"
-        result["instructions"] = f"{OTHER_CLIENT_TEXT} {result['instructions']}"
+        result["instructions"] = f"{OTHER_SESSION_TEXT} {result['instructions']}"
     if dead_credential is not None:
         result["status"] = "reauthorization_needed"
         result["instructions"] = (

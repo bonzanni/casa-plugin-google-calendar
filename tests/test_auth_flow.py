@@ -1,4 +1,5 @@
 # tests/test_auth_flow.py
+import json
 import time
 
 import pytest
@@ -98,11 +99,12 @@ def test_start_mints_non_bearer_meta():
     cb.resolve.return_value = fake_route()
     auth.build_auth_url.return_value = "https://accounts.google.com/o"
     auth.store.epoch.return_value = 3
-    auth.subject_email = "user@example.com"
+    auth.subject_email = "User@Example.com"
+    auth.client_id = "client-id"
 
     start(auth, cb)
     assert cb.mint.call_args[0][1] == {"kind": "google-calendar-oauth", "v": 1, "epoch": 3,
-                                       "address": "user@example.com"}
+                                       "owner": {"address": "user@example.com", "client": "client-id"}}
 
 
 def test_start_uses_the_redirect_uri_from_casa_verbatim():
@@ -1079,9 +1081,25 @@ def test_a_link_from_after_an_erase_connects(world):
     assert out["promoted"] and world.store.load_active().refresh_token == "rt-B"
 
 
-# Two processes configured for different addresses: an old session's, still
-# configured for the operator, and a new one's after the address changed to Jo.
-# Each is a CalendarAuth of its own over the one data directory and spool.
+# Two sessions over one data directory and spool, each a CalendarAuth of its
+# own: an old session's, still configured as it was, and a new one's after the
+# address or the OAuth client changed. A link, a stage and a stored sign-in
+# belong to the session that made them; another session leaves them alone.
+
+OTHER_SESSION = "belongs to a session with a different"
+NEW_CLIENT = {"address": OP, "client": "client-new"}
+
+
+def _session(world, monkeypatch, client="client-id", address=OP):
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", client)
+    world.configure(address)
+    return world.auth
+
+
+def _own(world, name, owner):
+    """Write `owner` on a stored file, as the session that made it does."""
+    path = world.store.dir / name
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), owner=owner)))
 
 def _two_processes(world):
     world.connect("rt-A")
@@ -1092,11 +1110,11 @@ def _two_processes(world):
 
 def test_a_link_is_collected_only_by_the_process_configured_for_its_address(world):
     op, jo = _two_processes(world)
-    world.attempt("h1", token="rt-jo", account=JO, address=JO)
+    world.attempt("h1", token="rt-jo", account=JO, owner={"address": JO})
     out = collect_pass(op, world.cb)
     assert "code-h1" not in world.exchange.calls and "h1" not in world.cb.acked
     assert (world.spool / "results" / "h1.json").exists()                     # not collected either
-    assert any(JO in m and "left for" in m for m in out["messages"]) and op.active_token == "rt-A"
+    assert any(OTHER_SESSION in m for m in out["messages"]) and op.active_token == "rt-A"
     out = collect_pass(jo, world.cb)
     assert out["promoted"] and world.exchange.calls.count("code-h1") == 1
     assert world.store.load_active().refresh_token == "rt-jo" and world.store.load_active().account == JO
@@ -1104,7 +1122,7 @@ def test_a_link_is_collected_only_by_the_process_configured_for_its_address(worl
 
 def test_a_stage_for_another_address_is_left_to_its_own_process(world):
     op, jo = _two_processes(world)
-    world.attempt("h1", token="rt-jo", account=JO, address=JO)
+    world.attempt("h1", token="rt-jo", account=JO, owner={"address": JO})
     world.google.retryable = {"rt-jo"}
     assert collect_pass(jo, world.cb)["status"] == "retry_later"               # staged, Google not reachable yet
     verified = list(world.google.identity_calls)
@@ -1141,6 +1159,31 @@ def test_a_process_with_another_client_leaves_its_sign_in_alone(world, monkeypat
     assert new.active_token == "rt-N" and world.store.load_active().refresh_token == "rt-N"
 
 
+def test_a_ready_link_of_another_client_is_left_for_its_session(world, monkeypatch):
+    world.attempt("h1", token="rt-N", owner=NEW_CLIENT)                       # minted by the new client's session
+    old = _session(world, monkeypatch)
+    out = collect_pass(old, world.cb)
+    assert world.exchange.calls == [] and world.cb.acked == [] and not out["promoted"]
+    new = _session(world, monkeypatch, "client-new")
+    assert collect_pass(new, world.cb)["promoted"] and world.exchange.calls == ["code-h1"]
+    assert new.active_token == "rt-N" and world.cb.acked == ["h1"]
+
+
+@pytest.mark.parametrize("link", [None, NEW_CLIENT], ids=["link-from-0.1.0", "link-of-the-new-client"])
+def test_a_committed_sign_in_of_another_session_is_neither_activated_nor_acked(world, monkeypatch, link):
+    """The new client's session promoted the sign-in and stopped before its
+    ack; Casa then reports the result claimed, to whichever session asks."""
+    rec = world.attempt("h1", claimed=True, owner=link)
+    world.store.write_active(Credential("rt-N", "h1", rec["minted_ts"], OP, FULL))
+    _own(world, "oauth_token.json", NEW_CLIENT)
+    old = _session(world, monkeypatch)
+    out = collect_pass(old, world.cb)
+    assert old.active_token is None and world.cb.acked == [] and not out["promoted"]
+    new = _session(world, monkeypatch, "client-new")
+    out = collect_pass(new, world.cb)
+    assert new.active_token == "rt-N" and world.cb.acked == ["h1"] and out["promoted"]
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):
@@ -1148,7 +1191,8 @@ def test_start_stamps_the_epoch_and_takes_no_lock(world):
     with collect_lock(world.store.dir) as held:
         out = start(world.auth, world.cb)
     assert held and "auth_url" in out
-    assert world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1, "address": OP}]
+    assert world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1,
+                                "owner": {"address": OP, "client": "client-id"}}]
 
 
 def test_attempt_epoch_reads_the_link_metadata():

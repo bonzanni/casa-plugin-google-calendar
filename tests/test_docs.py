@@ -52,16 +52,13 @@ def test_readme_scopes_match_auth_scopes():
 def test_readme_quotes_the_sentences_the_code_says():
     """The Troubleshooting entries and the Uninstalling section quote the code's own words."""
     import auth, auth_flow, erasure, google_mcp, token_store
-    quoted = [auth.OTHER_CLIENT_TEXT, token_store.READ_FAULT_TEXT, auth_flow.RETRY_TEXT, auth_flow.DROPPED_TEXT, auth_flow.OLD_SIGN_IN_TEXT,
+    quoted = [auth.OTHER_SESSION_TEXT, token_store.READ_FAULT_TEXT, auth_flow.RETRY_TEXT, auth_flow.DROPPED_TEXT, auth_flow.OLD_SIGN_IN_TEXT,
               str(google_mcp.ConfirmationRequired("create_event", {}, [])),
               erasure._DONE, erasure._AT_GOOGLE, erasure._KEPT, erasure.PERMISSIONS_PAGE]
     for sentence in quoted:
         assert sentence in README, sentence
     head, tail = auth_flow.WRONG_ACCOUNT_TEXT.split("{account}")[0], auth_flow.WRONG_ACCOUNT_TEXT.split("{configured}")[1]
     assert head in README and tail.strip() in README
-    assert auth_flow.OTHER_ADDRESS_LINK_TEXT.format(address="jo@example.org", configured="operator@example.com") in README
-    waiting = "is waiting for the Google Calendar process configured for that address"
-    assert waiting in auth_flow.OTHER_ADDRESS_STAGE_TEXT and waiting in README
 
 
 def test_no_real_addresses_in_docs_or_fixtures():

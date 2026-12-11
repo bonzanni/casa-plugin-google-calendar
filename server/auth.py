@@ -147,17 +147,32 @@ def _refresh_error_code(exc) -> str:
     return head if _ERROR_CODE_RE.match(head) else ""
 
 
-OTHER_CLIENT_TEXT = ("The stored Google Calendar sign-in was made with a different OAuth client than this "
-                     "session's GOOGLE_CALENDAR_CLIENT_ID, so it was left as it is. If the client ID changed "
-                     "after this session started, start a new session; otherwise sign in again to replace it.")
+OTHER_SESSION_TEXT = ("A Google Calendar sign-in was left as it is: it belongs to a session with a different "
+                      "GOOGLE_CALENDAR_USER_EMAIL or GOOGLE_CALENDAR_CLIENT_ID than this one. If either changed "
+                      "after this session started, start a new session; otherwise sign in again to replace it.")
 
 
-def from_another_client(auth, cred) -> bool:
-    """True when `cred` records an OAuth client other than `auth`'s: a session
-    started before GOOGLE_CALENDAR_CLIENT_ID changed. A record that names no
-    client (0.1.0) is read as before."""
-    client = getattr(cred, "client", None)
-    return isinstance(client, str) and client != auth.client_id
+def owner_of(auth) -> dict:
+    """This session's owner key: the configured address and the OAuth client
+    ID. A link, a stage and a stored sign-in carry the key of the session that
+    made them."""
+    return {"address": (auth.subject_email or "").lower(), "client": auth.client_id}
+
+
+def belongs_here(auth, owner) -> bool:
+    """Whether a link, stage or sign-in with `owner` belongs to this session.
+
+    Casa can run several of the plugin's processes at once, and one started
+    before GOOGLE_CALENDAR_USER_EMAIL or GOOGLE_CALENDAR_CLIENT_ID changed
+    still has the old values. Every path that collects, acks, activates,
+    adopts, waits on, recovers or deletes one asks this first; what does not
+    belong here is left as it is. A part the record does not carry matches
+    (a record from 0.1.0 carries neither)."""
+    if not isinstance(owner, dict):
+        return True
+    address, client = owner.get("address"), owner.get("client")
+    return ((not isinstance(address, str) or address.lower() == (auth.subject_email or "").lower())
+            and (not isinstance(client, str) or client == auth.client_id))
 
 
 class CalendarAuth:
@@ -226,10 +241,10 @@ class CalendarAuth:
         if cred.account and cred.account.lower() != self._user_email.lower():
             self._report_account_mismatch(cred.account)
             return False
-        if from_another_client(self, cred):
-            # Not refreshed: this client's invalid_grant would say nothing
+        if not belongs_here(self, cred.owner):
+            # Not refreshed: another client's invalid_grant would say nothing
             # about the token, and a refresh failure must not remove it.
-            print(f"Google Calendar plugin: {OTHER_CLIENT_TEXT}", file=sys.stderr)
+            print(f"Google Calendar plugin: {OTHER_SESSION_TEXT}", file=sys.stderr)
             return False
         try:
             refreshed = self._refresh(cred.refresh_token, cred.scopes)
@@ -348,6 +363,8 @@ class CalendarAuth:
                 and cred.generation <= self._active_generation):
             return
         if cred.account and cred.account.lower() != (self._user_email or "").lower():
+            return
+        if not belongs_here(self, cred.owner):
             return
         self.activate(cred)
 
