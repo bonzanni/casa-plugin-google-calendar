@@ -32,6 +32,14 @@ def test_written_reports_an_unreadable_answer_as_unconfirmed(fake):
         "before": annotate_event(EVENTS["timed"], CAL, OP), "message": UNCONFIRMED}
 
 
+def test_written_reports_a_completed_write_whose_answer_holds_no_event_as_unconfirmed(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_create_event", lambda arguments: {"text": json.dumps(EVENTS["timed"])})   # text, no structured content
+    out = json.loads(run(server._written, **{**WRITE, "tool": "create_event", "before": None, "arguments": create_arguments(
+        calendar_id=CAL.id, title="Budget review", start=START, end=LATER, extra={}, notify=NOTIFY_NONE)}))
+    assert out == {"content_origin": server.CONTENT_ORIGIN, "status": "unconfirmed", "message": UNCONFIRMED}
+    assert len(fake.writes) == 1
+
+
 def test_written_takes_after_from_the_answer_and_reads_nothing_more(fake):
     out = json.loads(run(server._written, **{**WRITE, "told": "guests"}, whole_series=True))
     assert out == {"content_origin": server.CONTENT_ORIGIN, "status": "done",

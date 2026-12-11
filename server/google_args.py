@@ -3,12 +3,22 @@
 Each is Google's description with its whitespace normalised; an argument that
 takes Google's values or one of its objects also gets "Takes:" and those
 values, or the object's fields with Google's descriptions of them (output-only
-fields left out). Generated from tests/fixtures/tools_list.json, from the
-repo's root, by the code below (test_every_google_tool_has_descriptions runs
-it too); the module is this docstring, then "ARGUMENTS = " and `body`:
+fields left out). create_event's and update_event's arguments are served under
+the plugin's own names (server.py), so where one of their descriptions names
+another argument, it names it as served (`served` below). Generated from
+tests/fixtures/tools_list.json, from the repo's root, by the code below
+(test_every_google_tool_has_descriptions runs it too); the module is this
+docstring, then "ARGUMENTS = " and `body`:
 
-    import json, pprint
+    import json, pprint, re
     schemas = {t["name"]: t["inputSchema"] for t in json.load(open("tests/fixtures/tools_list.json"))["tools"]}
+    options = {name: f"with_{name}" for name in ("addGoogleMeetUrl", "overrideReminders", "timeZone")}
+    served = {"create_event": {"startTime": "start", "endTime": "end", "eventType": "with_eventType", **options},
+              "update_event": {"startTime": "change_start", "endTime": "change_end", **options}}
+
+    def as_served(tool, description):
+        names = served.get(tool, {})
+        return re.sub("`([A-Za-z]+)`", lambda m: f"`{names.get(m[1], m[1])}`", description)
 
     def text(p):
         return " ".join(p.get("description", "").split())
@@ -28,7 +38,8 @@ it too); the module is this docstring, then "ARGUMENTS = " and `body`:
         own = p.get("items", p)
         return text(p).rstrip(".") + f". Takes: {takes(p, defs)}." if "$ref" in own or "enum" in own else text(p)
 
-    arguments = {tool: {name: described(p, s.get("$defs", {})) for name, p in s.get("properties", {}).items() if text(p)}
+    arguments = {tool: {name: as_served(tool, described(p, s.get("$defs", {})))
+                        for name, p in s.get("properties", {}).items() if text(p)}
                  for tool, s in schemas.items()}
     body = pprint.pformat(arguments, width=116, sort_dicts=False)
 """
@@ -90,9 +101,9 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
  'create_event': {'addGoogleMeetUrl': 'Optional. Create and add a Google Meet URL. Default: `false`.',
                   'allDay': 'Optional. Whether the event spans the entire day. If true, start/end times are '
                             'treated as midnight. Set this to true when the user asks for one or more whole days '
-                            '(for example, "all day" or "block out the entire day on Monday"), with `startTime` on '
-                            'the first day and `endTime` on the day after the last day. Do NOT limit a whole day '
-                            'to working hours. For `OUT_OF_OFFICE` and `FOCUS_TIME`, leave this unset and use '
+                            '(for example, "all day" or "block out the entire day on Monday"), with `start` on the '
+                            'first day and `end` on the day after the last day. Do NOT limit a whole day to '
+                            'working hours. For `OUT_OF_OFFICE` and `FOCUS_TIME`, leave this unset and use '
                             'midnight-to-midnight times.',
                   'attachments': 'Optional. File attachments. Takes: a list of {"fileUrl": string (Required. URL '
                                  'link to the attachment.), "title": string (Optional. Attachment title.)}.',
@@ -118,11 +129,11 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                              'documentation of the Event resource.',
                   'description': 'Optional. Description. Can contain HTML.',
                   'endTime': 'Required. End time (ISO 8601, for example `2026-04-30T11:00:00`). Follows the same '
-                             'rules as `startTime`.',
+                             'rules as `start`.',
                   'eventType': 'Optional. Type of the event. Takes: "EVENT_TYPE_UNSPECIFIED" | "DEFAULT" | '
                                '"OUT_OF_OFFICE" | "FOCUS_TIME" | "WORKING_LOCATION" | "BIRTHDAY" | "FROM_GMAIL".',
                   'googleMeetUrl': 'Optional. Specific Google Meet URL or meeting ID. Overrides '
-                                   '`addGoogleMeetUrl`.',
+                                   '`with_addGoogleMeetUrl`.',
                   'guestPermissions': 'Optional. Guest permissions. Takes: {"guestsCanInviteOthers": boolean '
                                       '(Optional. Whether guests can invite others.), "guestsCanModify": boolean '
                                       '(Optional. Whether guests can modify the event.), "guestsCanSeeGuests": '
@@ -141,7 +152,7 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                   'startTime': 'Required. Start time (ISO 8601, for example `2026-04-30T10:00:00`). Pass the local '
                                'time with no UTC offset and no trailing `Z`; only include an offset if the user '
                                'themselves stated one. If the user named a time zone, leave this without offset '
-                               "and put its IANA name in this request's top-level `timeZone` field.",
+                               "and put its IANA name in this request's top-level `with_timeZone` field.",
                   'summary': 'Required. Title.',
                   'timeZone': 'Optional. The time zone the event should be created in, as an IANA Time Zone '
                               'Database name (for example, `America/Los_Angeles`). Only use this parameter if the '
@@ -150,15 +161,15 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                               "the user's time zone automatically.",
                   'useDefaultReminders': 'Optional. Whether to use the default reminders for the event. If true, '
                                          'the event will use default reminders. Cannot be set to true if '
-                                         '`overrideReminders` are specified. If set to false and '
-                                         '`overrideReminders` is empty or unset, the event will have no reminders. '
-                                         'Defaults to `false` if `overrideReminders` is set, otherwise defaults to '
-                                         '`true`.',
+                                         '`with_overrideReminders` are specified. If set to false and '
+                                         '`with_overrideReminders` is empty or unset, the event will have no '
+                                         'reminders. Defaults to `false` if `with_overrideReminders` is set, '
+                                         'otherwise defaults to `true`.',
                   'visibility': 'Optional. Visibility of the event. Possible values are: - `default` - Uses the '
                                 'default visibility for events on the calendar. Default value. - `public` - The '
                                 'event is public and event details are visible to all readers of the calendar. - '
                                 '`private` - Only event attendees may view event details.',
-                  'workingLocationProperties': 'Optional. Working location properties (if `eventType` is '
+                  'workingLocationProperties': 'Optional. Working location properties (if `with_eventType` is '
                                                '`WORKING_LOCATION`). Takes: {"customLocationLabel": string '
                                                '(Optional. The label for a custom location. Required if type is '
                                                '`CUSTOM_LOCATION`. Only one of this field or officeLocation should '
@@ -191,10 +202,10 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                                     '`tentative` - Attendee has tentatively accepted the invitation. * `accepted` '
                                     '- Attendee has accepted the invitation.)}.',
                   'allDay': 'Optional. Changes the event to all-day. Set this to true when the user asks to move '
-                            'the event to one or more whole days, with `startTime` on the first day and `endTime` '
-                            'on the day after the last day. If set, `startTime`/`endTime` must also be provided. '
-                            'For `OUT_OF_OFFICE` and `FOCUS_TIME` events, leave this unset and use '
-                            'midnight-to-midnight times.',
+                            'the event to one or more whole days, with `change_start` on the first day and '
+                            '`change_end` on the day after the last day. If set, `change_start`/`change_end` must '
+                            'also be provided. For `OUT_OF_OFFICE` and `FOCUS_TIME` events, leave this unset and '
+                            'use midnight-to-midnight times.',
                   'availability': 'Optional. Whether the event blocks time on the calendar. Takes: '
                                   '"AVAILABILITY_UNSPECIFIED" | "AVAILABILITY_BUSY" | "AVAILABILITY_FREE".',
                   'calendarId': 'Optional. ID of the calendar containing the event. Email address - can be '
@@ -202,10 +213,10 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                   'colorId': 'Optional. New color of the event. For a list of color IDs, refer to the '
                              'documentation of the Event resource.',
                   'description': 'Optional. New description. Can contain HTML.',
-                  'endTime': 'Optional. New end time (ISO 8601). Follows the same rules as `startTime`.',
+                  'endTime': 'Optional. New end time (ISO 8601). Follows the same rules as `change_start`.',
                   'eventId': 'Required. Event ID. Can be resolved using `list_events` or `search_events`.',
                   'googleMeetUrl': 'Optional. Allows attaching an existing Google Meet URL or meeting ID to the '
-                                   'event. Overrides the value of `addGoogleMeetUrl`.',
+                                   'event. Overrides the value of `with_addGoogleMeetUrl`.',
                   'guestPermissions': 'Optional. Guest permission settings for this event. Takes: '
                                       '{"guestsCanInviteOthers": boolean (Optional. Whether guests can invite '
                                       'others.), "guestsCanModify": boolean (Optional. Whether guests can modify '
@@ -226,7 +237,7 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                                'Pass the local time with no UTC offset and no trailing `Z` (for example '
                                '`2026-04-30T10:00:00`); only include an offset if the user themselves stated one. '
                                'If the user named a time zone, leave this without offset and put its IANA name in '
-                               "this request's top-level `timeZone` field.",
+                               "this request's top-level `with_timeZone` field.",
                   'summary': 'Optional. New title.',
                   'timeZone': 'Optional. The time zone the event should be updated to, as an IANA Time Zone '
                               'Database name (for example, `America/Los_Angeles`). Only use this parameter if the '
@@ -235,9 +246,9 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                               "the user's time zone automatically.",
                   'useDefaultReminders': 'Optional. Whether to use the default reminders for the event. If true, '
                                          'the event will use default reminders (and clear override reminders). '
-                                         'Cannot be set to true if `overrideReminders` are specified. If set to '
-                                         'false and `overrideReminders` is empty or unset, all reminders are '
-                                         'removed.',
+                                         'Cannot be set to true if `with_overrideReminders` are specified. If set '
+                                         'to false and `with_overrideReminders` is empty or unset, all reminders '
+                                         'are removed.',
                   'visibility': 'Optional. New visibility of the event. Possible values are: - `default` - Uses '
                                 'the default visibility for events on the calendar. Default value. - `public` - '
                                 'Event details are visible to all readers of the calendar. - `private` - The event '

@@ -44,7 +44,8 @@ def test_list_calendars_returns_googles_list_without_access(fake):
 
 def test_suggest_time_names_the_guests_it_could_not_check(fake):
     out = json.loads(run(server.suggest_time, **SUGGEST))
-    assert out["guests_not_checked"] == ["jo@example.org"] and "note" in out and "access" not in out
+    assert out["guests_not_checked"] == ["jo@example.org"] and "access" not in out
+    assert out["note"] == "Availability is unknown for the addresses in guests_not_checked; the slots do not count them."
     assert out["content_origin"] == server.CONTENT_ORIGIN
 
 

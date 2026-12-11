@@ -168,3 +168,15 @@ def test_every_summary_placeholder_is_a_required_argument():
     for entry in _manifest()["casa"]["protectedTools"]:
         fields = {f for _, f, _, _ in string.Formatter().parse(entry["summary"]) if f}
         assert fields <= set(_served_schema(entry["name"]).get("required", [])), entry["name"]
+
+
+def test_summaries_fit_casas_limit_and_say_who_else_gets_mail():
+    """Casa refuses a summary over 200 characters (plugin_store._PROTECTED_TOOL_SUMMARY_MAX_CHARS). A first guest
+    being added and a guestless series with guests on single dates are mailed too: the card's empty guest list
+    must not read as "no mail"."""
+    summaries = {entry["name"]: entry["summary"] for entry in _manifest()["casa"]["protectedTools"]}
+    assert all(len(summary) <= 200 for summary in summaries.values())
+    for tool in ("change_meeting", "cancel_meeting"):
+        assert "has none" not in summaries[tool] and "for a whole series, the guests on single dates" in summaries[tool]
+    assert "guests being added" in summaries["change_meeting"]
+

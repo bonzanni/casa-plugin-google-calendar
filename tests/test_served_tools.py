@@ -1,6 +1,7 @@
 """The seventeen tools as they are served: names, the schema of their fixed
 values, and the arguments the SDK lets through."""
 import json
+import re
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 import server
 from google_args import ARGUMENTS as GOOGLE_ARGUMENTS
 from google_shape import BLOCK_TYPES, RESPONSES, WITH_CREATE, WITH_UPDATE
-from helpers import LATER, START, run, served_schema, validated
+from helpers import LATER, SCHEMA, START, run, served_schema, validated
 
 SEVENTEEN = {"setup_google_calendar", "google_calendar_auth_collect", "erase_google_calendar", "erase_google_calendar_data",
              "list_calendars", "list_events", "search_events", "get_event", "suggest_time", "create_event", "update_event",
@@ -80,3 +81,28 @@ def test_with_options_are_googles(tool, google_tool, names):
     described = {**GOOGLE_ARGUMENTS[google_tool], **({"eventType": server.D_EVENT_TYPE} if tool == "create_event" else {})}
     assert {name for name in props if name.startswith("with_")} == {f"with_{n}" for n in names}
     assert all(props[f"with_{n}"]["default"] is None and props[f"with_{n}"].get("description") == described.get(n) for n in names)
+
+
+@pytest.mark.parametrize("tool,google_tool", [
+    ("create_event", "create_event"), ("send_invitation", "create_event"), ("block_time", "create_event"),
+    ("update_event", "update_event"), ("change_meeting", "update_event")])
+def test_a_served_description_names_another_argument_as_it_is_served(tool, google_tool):
+    """Google's text names its own arguments (`startTime`); the tool refuses those names."""
+    props = served_schema(tool)["properties"]
+    named = {name for p in props.values() for name in re.findall("`([A-Za-z_]+)`", p.get("description", ""))}
+    assert not (named & set(SCHEMA[google_tool]["properties"])) - set(props)
+    assert {name for name in named if name.startswith(("with_", "change_"))} <= set(props)
+
+
+def test_the_all_day_option_names_the_times_each_tool_takes():
+    create, update = (served_schema(t)["properties"]["with_allDay"]["description"] for t in ("create_event", "update_event"))
+    assert "`start` on the first day and `end` on the day after" in create
+    assert "`change_start`/`change_end` must also be provided" in update
+
+
+@pytest.mark.parametrize("tool", ["update_event", "change_meeting"])
+def test_a_new_start_alone_is_said_to_move_the_end(tool):      # Google: "Preserves duration if updating only start."
+    assert "Preserves duration if updating only start" in SCHEMA["update_event"]["properties"]["startTime"]["description"]
+    props = served_schema(tool)["properties"]
+    assert "Google keeps the entry's length" in props["change_start"]["description"]
+    assert "pass the current end to keep it fixed" in props["change_end"]["description"]

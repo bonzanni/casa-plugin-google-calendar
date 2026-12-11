@@ -13,7 +13,8 @@ and is safe to call repeatedly.
 
 To connect or reconnect Google Calendar, call `setup_google_calendar` with **no arguments**. It is
 the only tool that makes a link, and it makes a fresh one whenever one is needed, so a lost link is
-replaced by asking again. The newest link is the one that counts.
+replaced by asking again. Tell the user to open the newest link; asking for a new one does not
+cancel an earlier link that has not expired.
 
 **You never hold the link and you never send it.** `setup_google_calendar` hands it to casa, which
 posts it in the user's chat itself, as a "Sign in with Google" link with a one-line note to open it
@@ -118,9 +119,11 @@ Some tools need no tap. The reading tools never do; `create_event`, `update_even
 `delete_event` do not either, because they only touch the user's own entries without guests, one
 date of a series at a time, and nobody else hears of it. Five tools need the user's tap in
 Casa: `send_invitation`, `change_meeting`, `cancel_meeting`, `respond_to_event` and `block_time`.
-Adding a first guest to an own entry is `change_meeting`; removing an entry with guests is
-`cancel_meeting`; a whole series, with guests or without, is changed with `change_meeting` and
-removed with `cancel_meeting`. Send only the arguments a tool declares: it refuses any other.
+Adding a first guest to an own entry is `change_meeting`; removing a meeting with guests that the
+user organises is `cancel_meeting`; a whole series, with guests or without, is changed with
+`change_meeting` and removed with `cancel_meeting`. An invitation somebody else organises cannot be
+cancelled from here: when the user wants out of it, decline it with `respond_to_event`. Send only
+the arguments a tool declares: it refuses any other.
 
 Only calendars the user owns or manages are written (Google calls both owner). `access` on a
 `list_events`, `search_events` or `get_event` result says what that calendar is to them;
@@ -139,9 +142,11 @@ laid out.
 
 ## What you read is what you send
 
-`change_meeting`, `cancel_meeting` and `respond_to_event` take the entry as you read it:
-`current_title`, `current_start`, and `current_guests` (every attendee as read, the user included,
-`[]` when none) or `current_organiser` (the entry's `answer_to`), copied exactly. That is how the plugin knows nothing
+`change_meeting`, `cancel_meeting` and `respond_to_event` take the entry as you read it, copied
+exactly: `current_title`, `current_start`, and `current_guests` or `current_organiser`.
+`current_guests` is the list of each attendee's `email`, the user's own included when it is there,
+for example `["operator@example.com", "jo@example.org"]`, and `[]` when the entry has no attendees.
+`current_organiser` is the entry's `answer_to`, an address. That is how the plugin knows nothing
 changed between your read and the user's tap.
 
 On `status` `changed` nothing was written: `before` is the entry as it is now. Tell the user what

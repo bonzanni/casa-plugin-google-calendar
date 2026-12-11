@@ -734,7 +734,7 @@ async def suggest_time(attendeeEmails: list[str], startTime: str, endTime: str,
     omitted = omitted_guests(result)
     if omitted:
         out["guests_not_checked"] = omitted
-        out["note"] = "These guests' calendars could not be read, so the slots suit the user only."
+        out["note"] = "Availability is unknown for the addresses in guests_not_checked; the slots do not count them."
     return _ok(out)
 
 
@@ -756,12 +756,18 @@ async def _written(tool: str, arguments: dict, *, calendar: Calendar, before: di
     `told` says who hears of it; the caller decides it."""
     operator = _auth.subject_email
     shown_before = annotate_event(before, calendar, operator) if before is not None else None
+    unconfirmed = _entry_result("unconfirmed", before=shown_before, message=(
+        "Google may have made the change, but its answer could not be read; read the entry before trying again."))
     try:
         answer = await _google.call(tool, arguments, confirm="once")        # ConfirmationRequired is not caught
     except GoogleWriteUnconfirmed:
-        return _entry_result("unconfirmed", before=shown_before, message=(
-            "Google may have made the change, but its answer could not be read; read the entry before trying again."))
-    after = None if tool == "delete_event" else annotate_event(events_in(answer)[0], calendar, operator)
+        return unconfirmed
+    after = None
+    if tool != "delete_event":
+        events = events_in(answer)
+        if not events:                              # the write went through; its answer holds no event to read
+            return unconfirmed
+        after = annotate_event(events[0], calendar, operator)
     return _entry_result("done", before=shown_before, after=after, told=told,
                          whole_series=True if whole_series else None)
 
@@ -809,8 +815,10 @@ D_LOCATION = "Where it takes place; may be empty."
 D_TITLE_READ = "The entry's title exactly as you read it; empty if it had none."
 D_START_READ = "The entry's start exactly as you read it: a date for an all-day entry, else a date and time."
 D_CHANGE_TITLE = "The new title; leave out to keep it, an empty string to clear it."
-D_CHANGE_START = "The new start; leave empty to keep it. For a whole series: the first date's new start."
-D_CHANGE_END = "The new end; leave empty to keep it. For a whole series: the first date's new end."
+D_CHANGE_START = ("The new start; leave empty to keep it. Given without change_end, Google keeps the entry's length, "
+                  "so its end moves too. For a whole series: the first date's new start.")
+D_CHANGE_END = ("The new end; leave empty to keep it. When change_start is given too, an empty end is not kept: it moves "
+                "with the start, so pass the current end to keep it fixed. For a whole series: the first date's new end.")
 D_CHANGE_DESCRIPTION = "The new notes; leave out to keep them, an empty string to clear them."
 D_CHANGE_LOCATION = "The new place; leave out to keep it, an empty string to clear it."
 D_EVENT_TYPE = ("WORKING_LOCATION, together with with_workingLocationProperties, for a Working location entry; "

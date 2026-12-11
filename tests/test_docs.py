@@ -72,3 +72,14 @@ def test_no_real_addresses_in_docs_or_fixtures():
         for address in EMAIL.findall(text):
             domain = address.split("@", 1)[1].lower()
             assert any(domain == d or domain.endswith("." + d) for d in ALLOWED_DOMAINS), address
+
+
+def test_the_skill_and_readme_say_what_the_tools_and_casa_do():
+    skill = " ".join(SKILL.split())
+    assert "newest link is the one that counts" not in skill and "does not cancel an earlier link that has not expired" in skill
+    assert "removing an entry with guests is `cancel_meeting`" not in skill           # refused when somebody else organises it
+    assert "decline it with `respond_to_event`" in skill
+    assert "every attendee as read" not in skill                                       # reads give objects, the tools take addresses
+    assert "each attendee's `email`" in skill and '`["operator@example.com", "jo@example.org"]`' in skill
+    assert "cannot make the match ambiguous" not in README and "Casa may ask which item to use: answer with this one" in README
+
