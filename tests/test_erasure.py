@@ -3,6 +3,7 @@
 "complete" lets Casa remove the plugin, so every test below asserts what is
 left on disk, not only the verdict. Neither eraser asks Google anything.
 """
+import json
 import threading
 import time
 from unittest.mock import Mock
@@ -130,6 +131,18 @@ def test_an_unreadable_sign_in_file_is_deleted_and_the_erase_is_complete(world):
     with world.unreadable("active"), world.unreadable("staged"):
         out = erase(world)
     assert out["erasure"] == "complete" and left(world) == sorted([LOCK_NAME, EPOCH_NAME])
+
+
+def test_the_full_erase_leaves_only_the_epoch_and_the_lock(world):
+    """The files that can hold a token besides the two slots: a withdrawal set
+    left by 0.1.0 and a write temporary a stop left behind; and the notices."""
+    world.connect("rt-A")
+    world.stage("rt-S")
+    world.store.queue_notice("k", "a notice")
+    (world.store.dir / "withdraw.json").write_text(json.dumps({"v": 1, "tokens": [{"token": "rt-old", "account": OP}]}))
+    (world.store.dir / f".{STAGED_NAME}.tmp").write_text(json.dumps({"refresh_token": "rt-T"}))
+    assert {ACTIVE_NAME, STAGED_NAME, NOTICE_NAME, "withdraw.json", f".{STAGED_NAME}.tmp"} <= set(left(world))
+    assert erase(world)["erasure"] == "complete" and left(world) == sorted([LOCK_NAME, EPOCH_NAME])
 
 
 def test_the_data_only_erase_keeps_the_sign_in_and_the_epoch(world):
