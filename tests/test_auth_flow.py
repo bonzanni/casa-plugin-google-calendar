@@ -1221,6 +1221,21 @@ def test_a_link_from_0_1_0_is_judged_by_the_owner_of_its_stage(world, monkeypatc
     assert world.exchange.calls == ["code-h1"] and world.cb.acked == ["h1"]
 
 
+def test_another_sessions_stage_holds_back_only_its_own_link(world, monkeypatch):
+    """Beside the new client's retained stage and its claimed 0.1.0 link, the
+    old session's own ready link is still this session's to finish."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"
+    world.claim("h1")
+    old = _session(world, monkeypatch)
+    world.attempt("h2", token="rt-O", owner={"address": OP, "client": "client-id"})
+    assert collect_pass(old, world.cb)["promoted"]
+    assert world.exchange.calls == ["code-h1", "code-h2"] and world.cb.acked == ["h2"]
+    assert old.active_token == "rt-O" and (world.spool / "attempts" / "h1.json").exists()
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):
