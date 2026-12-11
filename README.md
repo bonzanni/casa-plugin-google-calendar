@@ -160,6 +160,9 @@ Each entry quotes a message as the plugin words it.
 **"That sign-in was made by jo@example.org, but this plugin was configured for operator@example.com when it was checked, so it was not connected. Run setup_google_calendar and sign in with the configured account."** (from `google_calendar_auth_collect`)
 → The browser signed in as a different Google account than `GOOGLE_CALENDAR_USER_EMAIL` names. Nothing was connected, and what was connected before is unchanged. Run `setup_google_calendar` and sign in with the configured account, or change the configured address and sign in again (see Rotating credentials).
 
+**"A Google Calendar sign-in started for jo@example.org was left for the Google Calendar process configured for that address; this one is configured for operator@example.com. Start a new session so the changed GOOGLE_CALENDAR_USER_EMAIL is read."** (from `google_calendar_auth_collect`)
+→ `GOOGLE_CALENDAR_USER_EMAIL` changed after this session's plugin started, so it still has the old address. A sign-in started for the new address is collected only by a plugin configured for that address, so this one left it as it was; a sign-in for the new address that is still being checked is left the same way, with "…is waiting for the Google Calendar process configured for that address…". Start a new session so the plugin reads the new address, and ask the agent there to finish connecting Google Calendar. Nothing was lost: a sign-in no plugin collects expires in Casa.
+
 **`link_not_handed_over`** (`status` from `setup_google_calendar`)
 → The instructions read: "A sign-in link for Google Calendar was created, but Casa did not accept it (…), so no link reached the user. Run setup_google_calendar again for a fresh one." The code in brackets is Casa's. No link reached the user; asking again makes a fresh one.
 

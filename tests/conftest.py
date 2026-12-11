@@ -185,18 +185,20 @@ def world(tmp_path, monkeypatch):
             self.auth = fresh
 
         def attempt(self, h, *, epoch=CURRENT, token=None, account=OP, scopes=FULL,
-                    awaiting=False, claimed=False, query=None) -> dict:
+                    awaiting=False, claimed=False, query=None, address=None) -> dict:
             """Write the attempt as Casa's attempts pass would and, unless
             `awaiting`, its result as Casa's callback handler does
             (callback_http.py:600-607). The code `code-<h>` yields `token` for
-            `account`."""
+            `account`. `address` is the configured address the link was minted
+            for, as start() writes it; None writes none, as a link from 0.1.0."""
             if epoch is CURRENT:
                 epoch = self.store.epoch()
             self._minted_ts = minted_ts = max(self._minted_ts + 1.0, time.time())
             write_attempt(
                 self.spool, h, minted_ts=minted_ts,
                 status="awaiting_redirect" if awaiting else "result_ready", claimed=False,
-                meta=None if epoch is None else {"kind": "google-calendar-oauth", "v": 1, "epoch": epoch})
+                meta=None if epoch is None else {"kind": "google-calendar-oauth", "v": 1, "epoch": epoch,
+                                                 **({"address": address} if address else {})})
             if not awaiting:
                 query = [["code", f"code-{h}"]] if query is None else query
                 results = self.spool / "results"

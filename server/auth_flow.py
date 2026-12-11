@@ -53,6 +53,11 @@ WRONG_ACCOUNT_TEXT = ("That sign-in was made by {account}, but this plugin was c
                       "the configured account.")
 NO_ACCOUNT_TEXT = ("Google did not say which account signed in, so it was not connected. "
                    "Run setup_google_calendar and sign in with the configured account.")
+OTHER_ADDRESS_LINK_TEXT = ("A Google Calendar sign-in started for {address} was left for the Google Calendar process "
+                           "configured for that address; this one is configured for {configured}. Start a new "
+                           "session so the changed GOOGLE_CALENDAR_USER_EMAIL is read.")
+OTHER_ADDRESS_STAGE_TEXT = ("A Google Calendar sign-in for {address} is waiting for the Google Calendar process "
+                            "configured for that address; this one is configured for {configured} and left it alone.")
 
 
 class MalformedCallback(ValueError):
@@ -136,7 +141,7 @@ def parse_callback_query(pairs) -> tuple[str | None, str | None]:
     return None, errors[0]
 
 
-MINT_META = {"kind": "google-calendar-oauth", "v": 1}     # start() adds "epoch": auth.store.epoch()
+MINT_META = {"kind": "google-calendar-oauth", "v": 1}     # start() adds "epoch" and "address"
 
 
 def attempt_epoch(rec: dict) -> int:
@@ -148,18 +153,40 @@ def attempt_epoch(rec: dict) -> int:
     return 0
 
 
+def attempt_address(rec: dict) -> str | None:
+    """The configured address a link was minted for: `rec["meta"]["address"]`
+    when it is a string, else None (a link from 0.1.0, or a record that lost
+    its meta), which any process may collect."""
+    meta = rec.get("meta")
+    address = meta.get("address") if isinstance(meta, dict) else None
+    return address if isinstance(address, str) else None
+
+
+def for_another_address(auth, address: str | None) -> bool:
+    """True when a link or a stage was made for another configured address.
+
+    Casa can run several of this plugin's processes at once, and one started
+    before GOOGLE_CALENDAR_USER_EMAIL changed still has the old address. Only
+    a process configured for the address a sign-in was started for collects,
+    verifies, promotes or drops it; the account check it then runs is the
+    one the user meant."""
+    return address is not None and address.lower() != auth.subject_email.lower()
+
+
 def start(auth, cb) -> dict:
     """Mint a state into the spool and build the Google authorization URL.
 
     No local flow store: only a state we minted can produce a result, and the
     result's filename IS that state's hash, so CSRF protection is structural.
 
-    The link carries the sign-in epoch it was minted in; the collect pass
-    exchanges only a link of the current epoch. Takes no lock.
+    The link carries the sign-in epoch it was minted in and the configured
+    address it was minted for; the collect pass exchanges only a link of the
+    current epoch, and only in a process configured for that address. Takes
+    no lock.
     """
     route = cb.resolve()
     state = secrets.token_urlsafe(32)
-    cb.mint(state, {**MINT_META, "epoch": auth.store.epoch()})
+    cb.mint(state, {**MINT_META, "epoch": auth.store.epoch(), "address": auth.subject_email.lower()})
     return {
         "auth_url": auth.build_auth_url(route.redirect_uri, state),
         "redirect_uri": route.redirect_uri,
@@ -207,6 +234,11 @@ def reconcile_stage(auth, cb, notify: bool = False) -> tuple[str, str]:
     staged = auth.store.load_staged()
     if staged is None or not staged.flow:
         return "none", ""
+    if for_another_address(auth, staged.bound):
+        # Another process's sign-in: settled only there. "none", never
+        # "retain", which would end every pass here for as long as the stage
+        # exists; this process's own next exchange overwrites it.
+        return "none", OTHER_ADDRESS_STAGE_TEXT.format(address=staged.bound, configured=auth.subject_email)
 
     active = auth.store.load_active()
     if active is not None and active.flow == staged.flow:
@@ -465,6 +497,13 @@ def _locked_pass(auth, cb) -> dict:
 
     for rec in cb.attempts():
         h = rec["state_hash"]
+        address = attempt_address(rec)
+        if for_another_address(auth, address):
+            # Left as it is, for the process configured for its address: no
+            # collect, no exchange, no ack. Casa expires it if none comes.
+            if rec.get("status") == "result_ready":
+                _add(out, OTHER_ADDRESS_LINK_TEXT.format(address=address, configured=auth.subject_email))
+            continue
         if committed is not None and attempt_order(rec) < committed:
             cb.ack(h)
             _add(out, "Discarded a superseded authorization link.")
@@ -536,7 +575,8 @@ def _locked_pass(auth, cb) -> dict:
             continue
 
         # The staged slot can still hold a file here, a stage of an older
-        # epoch that an erase hid: stage() overwrites it, token and all.
+        # epoch that an erase hid or one bound to another address: stage()
+        # overwrites it, token and all.
         redirect_uri = cb.resolve().redirect_uri
         try:
             token = auth.exchange_code(code, redirect_uri)
@@ -577,7 +617,7 @@ def _locked_pass(auth, cb) -> dict:
                                           # overwrite the staged slot
 
         auth.store.stage(token["refresh_token"], h, rec.get("minted_ts"),
-                         tuple(str(token.get("scope") or "").split()))
+                         tuple(str(token.get("scope") or "").split()), bound=address)
         stage_outcome, stage_message = reconcile_stage(auth, cb)
         if stage_message:
             _add(out, stage_message)

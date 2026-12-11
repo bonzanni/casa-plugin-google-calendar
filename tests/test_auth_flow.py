@@ -98,9 +98,11 @@ def test_start_mints_non_bearer_meta():
     cb.resolve.return_value = fake_route()
     auth.build_auth_url.return_value = "https://accounts.google.com/o"
     auth.store.epoch.return_value = 3
+    auth.subject_email = "user@example.com"
 
     start(auth, cb)
-    assert cb.mint.call_args[0][1] == {"kind": "google-calendar-oauth", "v": 1, "epoch": 3}
+    assert cb.mint.call_args[0][1] == {"kind": "google-calendar-oauth", "v": 1, "epoch": 3,
+                                       "address": "user@example.com"}
 
 
 def test_start_uses_the_redirect_uri_from_casa_verbatim():
@@ -1076,13 +1078,50 @@ def test_a_link_from_after_an_erase_connects(world):
     assert out["promoted"] and world.store.load_active().refresh_token == "rt-B"
 
 
+# Two processes configured for different addresses: an old session's, still
+# configured for the operator, and a new one's after the address changed to Jo.
+# Each is a CalendarAuth of its own over the one data directory and spool.
+
+def _two_processes(world):
+    world.connect("rt-A")
+    op = world.auth
+    world.configure(JO)
+    return op, world.auth
+
+
+def test_a_link_is_collected_only_by_the_process_configured_for_its_address(world):
+    op, jo = _two_processes(world)
+    world.attempt("h1", token="rt-jo", account=JO, address=JO)
+    out = collect_pass(op, world.cb)
+    assert "code-h1" not in world.exchange.calls and "h1" not in world.cb.acked
+    assert (world.spool / "results" / "h1.json").exists()                     # not collected either
+    assert any(JO in m and "left for" in m for m in out["messages"]) and op.active_token == "rt-A"
+    out = collect_pass(jo, world.cb)
+    assert out["promoted"] and world.exchange.calls.count("code-h1") == 1
+    assert world.store.load_active().refresh_token == "rt-jo" and world.store.load_active().account == JO
+
+
+def test_a_stage_for_another_address_is_left_to_its_own_process(world):
+    op, jo = _two_processes(world)
+    world.attempt("h1", token="rt-jo", account=JO, address=JO)
+    world.google.retryable = {"rt-jo"}
+    assert collect_pass(jo, world.cb)["status"] == "retry_later"               # staged, Google not reachable yet
+    verified = list(world.google.identity_calls)
+    out = collect_pass(op, world.cb)
+    assert world.google.identity_calls == verified and "h1" not in world.cb.acked
+    assert out["status"] == "ok" and world.store.load_staged().refresh_token == "rt-jo"   # left alone, and not wedged
+    world.google.retryable = False
+    assert collect_pass(jo, world.cb)["promoted"] and world.store.load_active().account == JO
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):
     world.store.bump_epoch()
     with collect_lock(world.store.dir) as held:
         out = start(world.auth, world.cb)
-    assert held and "auth_url" in out and world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1}]
+    assert held and "auth_url" in out
+    assert world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1, "address": OP}]
 
 
 def test_attempt_epoch_reads_the_link_metadata():

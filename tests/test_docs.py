@@ -59,6 +59,9 @@ def test_readme_quotes_the_sentences_the_code_says():
         assert sentence in README, sentence
     head, tail = auth_flow.WRONG_ACCOUNT_TEXT.split("{account}")[0], auth_flow.WRONG_ACCOUNT_TEXT.split("{configured}")[1]
     assert head in README and tail.strip() in README
+    assert auth_flow.OTHER_ADDRESS_LINK_TEXT.format(address="jo@example.org", configured="operator@example.com") in README
+    waiting = "is waiting for the Google Calendar process configured for that address"
+    assert waiting in auth_flow.OTHER_ADDRESS_STAGE_TEXT and waiting in README
 
 
 def test_no_real_addresses_in_docs_or_fixtures():

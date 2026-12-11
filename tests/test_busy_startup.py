@@ -29,7 +29,7 @@ import server
 from auth import SCOPES
 from google_shape import annotate
 from helpers import CAL, GOOGLE_URL, IDS, LATER, OP, READ_CALLS, START, STARTS, TITLES, load, run
-from token_store import ACTIVE_NAME, READ_FAULT_TEXT, SignInUnreadable
+from token_store import ACTIVE_NAME, READ_FAULT_TEXT, STAGED_NAME, SignInUnreadable
 
 SUBJECT = OP
 # What list_events returns: Google's answer, annotated.
@@ -340,6 +340,28 @@ def test_a_tool_call_first_then_setup_still_mints_nothing_behind_a_waiting_sign_
 
     assert world.mints == []
     assert result["status"] == "retry_later"
+
+
+def test_setup_mints_while_only_another_addresses_sign_in_waits(world, monkeypatch):
+    """A sign-in staged by a process configured for another address (an old
+    session's, after GOOGLE_CALENDAR_USER_EMAIL changed) is that process's to
+    settle: this one neither verifies it nor waits for it."""
+    from auth import RefreshRetryable
+    world.auth.store.stage("rt-jo", "b" * 64, time.time(), ALL_SCOPES)
+    path = world.dir / STAGED_NAME
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), bound="jo@example.org")))
+    verified = []
+
+    def unverifiable(refresh_token):
+        verified.append(refresh_token)
+        raise RefreshRetryable("temporarily_unavailable")
+    monkeypatch.setattr(world.auth, "refresh_and_verify", unverifiable)
+    world.server._startup()
+
+    result = json.loads(world.server.setup_google_calendar())
+
+    assert world.mints == [1] and verified == [] and result.get("status") != "retry_later"
+    assert world.auth.store.load_staged().refresh_token == "rt-jo"          # left for its own process
 
 
 def test_a_tool_call_behind_an_unconfirmed_sign_in_does_not_ask_for_a_new_one(
