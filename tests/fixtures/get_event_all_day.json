@@ -1,0 +1,27 @@
+{
+  "availability": "AVAILABILITY_FREE",
+  "conferenceData": {},
+  "created": "2026-12-10T13:13:16Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "date": "2026-11-04"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=NTgyc3NtY2I0Zm1sY20xOWlvNTF1MzhqajQgb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "582ssmcb4fmlcm19io51u38jj4",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "date": "2026-11-03"
+  },
+  "status": "confirmed",
+  "summary": "Zebrafish",
+  "transparency": "transparent",
+  "updated": "2026-12-10T13:13:16Z",
+  "useDefaultReminders": true
+}

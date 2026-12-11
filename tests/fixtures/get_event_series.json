@@ -1,0 +1,30 @@
+{
+  "conferenceData": {},
+  "created": "2026-12-10T13:19:07Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2027-01-12T11:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=MzFmdmwybHJ0MGF0MDZpaTYyaDY4NjYxdm1fMjAyNzAxMTJUMDkwMDAwWiBvcGVyYXRvckBleGFtcGxlLmNvbQ",
+  "id": "31fvl2lrt0at06ii62h68661vm",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "recurrence": [
+    "RRULE:FREQ=WEEKLY;COUNT=4"
+  ],
+  "start": {
+    "dateTime": "2027-01-12T10:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C4",
+  "updated": "2026-12-10T13:19:08Z",
+  "useDefaultReminders": true
+}

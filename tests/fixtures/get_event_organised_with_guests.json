@@ -1,0 +1,60 @@
+{
+  "attendees": [
+    {
+      "email": "operator@example.com",
+      "organizer": true,
+      "responseStatus": "accepted",
+      "self": true
+    },
+    {
+      "email": "jo@example.org",
+      "responseStatus": "needsAction"
+    }
+  ],
+  "conferenceData": {
+    "moreDetailsEntryPoint": {
+      "uri": "https://tel.meet/abc-defg-hij?pin=1234567890123"
+    },
+    "phoneEntryPoints": [
+      {
+        "codes": [
+          {
+            "codeType": "PIN",
+            "value": "123456789"
+          }
+        ],
+        "phoneNumber": "+31 20 000 0000",
+        "regionCode": "NL"
+      }
+    ],
+    "solutionName": "Google Meet",
+    "videoEntryPoint": {
+      "uri": "https://meet.google.com/abc-defg-hij"
+    }
+  },
+  "conferenceUrl": "https://meet.google.com/abc-defg-hij",
+  "created": "2026-12-10T13:39:42Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2027-01-14T10:30:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=ZnV0aXRvOGFtcW5uMjhuZmtnY2Jyb2NiNnAgb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "futito8amqnn28nfkgcbrocb6p",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2027-01-14T10:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C2",
+  "updated": "2026-12-10T13:39:43Z",
+  "useDefaultReminders": true
+}

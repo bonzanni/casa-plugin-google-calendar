@@ -1,0 +1,20 @@
+{
+  "omittedAttendees": [
+    "jo@example.org"
+  ],
+  "timeSlots": [
+    {
+      "durationMinutes": 6300,
+      "end": {
+        "dateTime": "2027-01-15T18:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "endTime": "2027-01-15T18:00:00+01:00",
+      "start": {
+        "dateTime": "2027-01-11T09:00:00+01:00",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "startTime": "2027-01-11T09:00:00+01:00"
+    }
+  ]
+}

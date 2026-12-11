@@ -1,0 +1,27 @@
+{
+  "conferenceData": {},
+  "created": "2026-12-10T13:20:36Z",
+  "creator": {
+    "email": "operator@example.com"
+  },
+  "end": {
+    "dateTime": "2027-01-13T11:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=b2VuMG04YTZicmdvdTNqdWY5c3J1OTZ0MW8gY18yNmU0NDVlYjlmYjNmOWRiNDUxOGI4ZDYzMzRkZjUzODY2ZjEzMTIxMDIyODcyMjExYWZmNmYyNjUwNjBiZWUyQGc",
+  "id": "oen0m8a6brgou3juf9sru96t1o",
+  "organizer": {
+    "displayName": "casa-probe",
+    "email": "c_26e445eb9fb3f9db4518b8d6334df53866f13121022872211aff6f265060bee2@example.net",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2027-01-13T10:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Probe C12",
+  "updated": "2026-12-10T13:20:37Z",
+  "useDefaultReminders": true
+}

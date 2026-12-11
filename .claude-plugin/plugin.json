@@ -1,0 +1,149 @@
+{
+  "name": "google-calendar",
+  "version": "0.1.0",
+  "description": "Google Calendar integration for the agent — read the user's calendars, keep their own entries, and send, change, cancel and answer meetings via per-user OAuth 2.0 through Google's hosted Calendar MCP server. Consent completes through casa's authorization-callback endpoint; the refresh token is persisted in plugin data.",
+  "author": {
+    "name": "Nicola Bonzanni",
+    "url": "https://github.com/bonzanni"
+  },
+  "homepage": "https://github.com/bonzanni/casa-plugin-google-calendar",
+  "repository": "https://github.com/bonzanni/casa-plugin-google-calendar",
+  "license": "MIT",
+  "keywords": [
+    "casa",
+    "google-calendar",
+    "calendar",
+    "oauth",
+    "mcp"
+  ],
+  "casa": {
+    "callbacks": [
+      {
+        "name": "oauth"
+      }
+    ],
+    "setupTool": "setup_google_calendar",
+    "eraseTool": "erase_google_calendar",
+    "eraseDataOnlyTool": "erase_google_calendar_data",
+    "provides_tools": [
+      "mcp__plugin_google-calendar_google-calendar__setup_google_calendar",
+      "mcp__plugin_google-calendar_google-calendar__google_calendar_auth_collect",
+      "mcp__plugin_google-calendar_google-calendar__erase_google_calendar",
+      "mcp__plugin_google-calendar_google-calendar__erase_google_calendar_data",
+      "mcp__plugin_google-calendar_google-calendar__list_calendars",
+      "mcp__plugin_google-calendar_google-calendar__list_events",
+      "mcp__plugin_google-calendar_google-calendar__search_events",
+      "mcp__plugin_google-calendar_google-calendar__get_event",
+      "mcp__plugin_google-calendar_google-calendar__suggest_time",
+      "mcp__plugin_google-calendar_google-calendar__create_event",
+      "mcp__plugin_google-calendar_google-calendar__update_event",
+      "mcp__plugin_google-calendar_google-calendar__delete_event",
+      "mcp__plugin_google-calendar_google-calendar__send_invitation",
+      "mcp__plugin_google-calendar_google-calendar__change_meeting",
+      "mcp__plugin_google-calendar_google-calendar__cancel_meeting",
+      "mcp__plugin_google-calendar_google-calendar__respond_to_event",
+      "mcp__plugin_google-calendar_google-calendar__block_time"
+    ],
+    "profiles": {
+      "read": [
+        "list_calendars",
+        "list_events",
+        "search_events",
+        "get_event",
+        "suggest_time"
+      ]
+    },
+    "protectedTools": [
+      {
+        "name": "send_invitation",
+        "summary": "Send a calendar invitation to the guests listed: {title}"
+      },
+      {
+        "name": "change_meeting",
+        "summary": "Change a calendar entry. Unless quiet is set, Google mails guests other than you (its own, any being added and, for a whole series, those on single dates): {current_title}"
+      },
+      {
+        "name": "cancel_meeting",
+        "summary": "Cancel a calendar entry. Unless quiet is set, Google mails guests other than you (its own and, for a whole series, those on single dates): {current_title}"
+      },
+      {
+        "name": "respond_to_event",
+        "summary": "Answer an invitation ({response}); the organiser {current_organiser} sees the answer and, unless quiet is set, may get mail: {current_title}"
+      },
+      {
+        "name": "block_time",
+        "summary": "Block time as {kind} from {start} to {end}. Google may decline meetings in this time"
+      },
+      {
+        "name": "erase_google_calendar",
+        "summary": "Withdraws Google Calendar's access at Google and deletes the stored sign-in. Reconnecting needs a new sign-in."
+      },
+      {
+        "name": "erase_google_calendar_data",
+        "summary": "Keeps the Google Calendar sign-in files. The plugin stores nothing else."
+      }
+    ],
+    "resultContract": {
+      "version": 1,
+      "tools": {
+        "setup_google_calendar": {
+          "result": "capability",
+          "provides": [
+            "auth_url"
+          ],
+          "delivers": {
+            "auth_url": "operator_link"
+          }
+        },
+        "google_calendar_auth_collect": {
+          "result": "safe"
+        },
+        "erase_google_calendar": {
+          "result": "safe"
+        },
+        "erase_google_calendar_data": {
+          "result": "safe"
+        },
+        "list_calendars": {
+          "result": "safe"
+        },
+        "list_events": {
+          "result": "safe"
+        },
+        "search_events": {
+          "result": "safe"
+        },
+        "get_event": {
+          "result": "safe"
+        },
+        "suggest_time": {
+          "result": "safe"
+        },
+        "create_event": {
+          "result": "safe"
+        },
+        "update_event": {
+          "result": "safe"
+        },
+        "delete_event": {
+          "result": "safe"
+        },
+        "send_invitation": {
+          "result": "safe"
+        },
+        "change_meeting": {
+          "result": "safe"
+        },
+        "cancel_meeting": {
+          "result": "safe"
+        },
+        "respond_to_event": {
+          "result": "safe"
+        },
+        "block_time": {
+          "result": "safe"
+        }
+      }
+    }
+  }
+}

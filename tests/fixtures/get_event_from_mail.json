@@ -1,0 +1,43 @@
+{
+  "attendees": [
+    {
+      "email": "operator@example.com",
+      "organizer": true,
+      "responseStatus": "accepted",
+      "self": true
+    }
+  ],
+  "availability": "AVAILABILITY_FREE",
+  "conferenceData": {},
+  "created": "2026-01-18T03:48:44Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "description": "To see detailed information for automatically created events like this one, use the official Google Calendar app. https://g.co/calendar\n\nThis event was created from an email that you received in Gmail. https://mail.google.com/mail?extsrc=cal&plid=EXAMPLEplid0000000000000000000000000000\n",
+  "end": {
+    "dateTime": "2026-03-14T20:53:00+01:00",
+    "timeZone": "UTC"
+  },
+  "eventType": "FROM_GMAIL",
+  "guestPermissions": {
+    "guestsCanInviteOthers": false
+  },
+  "htmlLink": "https://www.google.com/calendar/event?eid=czE2bXVoYjlzZGRsZ3Iwc3U5YzQ2ZjI4c24gb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "s16muhb9sddlgr0su9c46f28sn",
+  "location": "Example Airport EXA",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2026-03-14T19:37:00+01:00",
+    "timeZone": "UTC"
+  },
+  "status": "confirmed",
+  "summary": "Flight to Example City (XX 1234)",
+  "transparency": "transparent",
+  "updated": "2026-02-16T10:48:02Z",
+  "useDefaultReminders": true,
+  "visibility": "private"
+}

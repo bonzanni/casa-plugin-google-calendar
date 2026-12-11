@@ -1,0 +1,28 @@
+{
+  "conferenceData": {},
+  "created": "2026-12-10T13:13:30Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2026-11-03T15:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "OUT_OF_OFFICE",
+  "htmlLink": "https://www.google.com/calendar/event?eid=aTQycmYxcm12cWNtc3RsaGkyNWNoN24yM2Mgb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "i42rf1rmvqcmstlhi25ch7n23c",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2026-11-03T13:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "summary": "Out of office",
+  "updated": "2026-12-10T13:13:30Z",
+  "useDefaultReminders": false,
+  "visibility": "public"
+}

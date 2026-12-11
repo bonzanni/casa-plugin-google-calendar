@@ -1,0 +1,26 @@
+{
+  "conferenceData": {},
+  "created": "2026-12-10T13:13:50Z",
+  "creator": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "end": {
+    "dateTime": "2026-11-03T17:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "eventType": "DEFAULT",
+  "htmlLink": "https://www.google.com/calendar/event?eid=aGI0M3I5azczbnM4Mjc5YnQ2b21rZzVxbTAgb3BlcmF0b3JAZXhhbXBsZS5jb20",
+  "id": "hb43r9k73ns8279bt6omkg5qm0",
+  "organizer": {
+    "email": "operator@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2026-11-03T16:00:00+01:00",
+    "timeZone": "Europe/Amsterdam"
+  },
+  "status": "confirmed",
+  "updated": "2026-12-10T13:13:50Z",
+  "useDefaultReminders": true
+}
