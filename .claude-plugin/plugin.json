@@ -76,7 +76,7 @@
       },
       {
         "name": "erase_google_calendar",
-        "summary": "Withdraws Google Calendar's access at Google and deletes the stored sign-in. Reconnecting needs a new sign-in."
+        "summary": "Deletes the stored sign-in. Does not withdraw Google Calendar's access at Google (see the report). Reconnecting needs a new sign-in."
       },
       {
         "name": "erase_google_calendar_data",

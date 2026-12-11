@@ -1165,8 +1165,8 @@ async def block_time(
 
 def _leave_service() -> None:
     """Out of service, in memory only: the Google client, the live credential
-    and the calendar list read with it. The full erase runs this once Google
-    has answered and just before it deletes the files. An erase that stops
+    and the calendar list read with it. The full erase runs this once the
+    epoch is raised and just before it deletes the files. An erase that stops
     before that does not run it: a busy lock changed nothing, and an epoch
     written before its error takes the server out of service at the next
     call's per-call check (`_recover`)."""
@@ -1179,8 +1179,8 @@ def _leave_service() -> None:
 
 @_tool
 def erase_google_calendar() -> str:
-    ("Erase everything this plugin holds: withdraws Google Calendar's access at Google and deletes the stored "
-     "sign-in. Run by Casa at uninstall; takes no arguments.")
+    ("Erase everything this plugin holds: deletes the stored sign-in. It does not withdraw Google Calendar's "
+     "access at Google; its report says how. Run by Casa at uninstall; takes no arguments.")
     # Nothing is read from the store after the erase: an unreadable sign-in
     # file would turn the erase's own report into a read fault.
     return _ok(erasure.erase(_auth.store, keep_sign_in=False, before_delete=_leave_service))
