@@ -69,6 +69,11 @@ def test_calendar_resolves_the_primary_a_listed_id_and_an_unlisted_one_reading_e
         Call("list_events", {"calendarId": c.id, "pageSize": 1}, "once") for c in (CAL, SECONDARY, WRITER)]
 
 
+def test_a_listed_calendar_is_found_whatever_the_case_of_its_id(fake):     # addresses ignore case
+    assert run(server._calendar, calendar_id=WRITER.id.upper()) == WRITER
+    assert fake.calls[-1] == Call("list_events", {"calendarId": WRITER.id, "pageSize": 1}, "once")
+
+
 def test_primary_names_the_primary_calendar(fake):
     assert run(server._calendar, calendar_id="primary") == run(server._calendar, calendar_id="") == CAL
     assert CAL.primary and CAL.id == OP and CAL.role == "owner"

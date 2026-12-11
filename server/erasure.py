@@ -107,7 +107,8 @@ def erase(store, *, keep_sign_in: bool, revoke=None, before_delete=None) -> dict
             return _result(False, "Nothing was erased: another Google Calendar sign-in step is running; "
                                   f"run the erase again in a moment. {_APPS}")
         if keep_sign_in:                                   # no epoch, no revoke, nothing read
-            return _report([], _delete_all_but(data_dir, SIGN_IN_FILES | {WITHDRAW_NAME, EPOCH_NAME}), _KEPT)
+            return _report([], _delete_all_but(data_dir, SIGN_IN_FILES | {WITHDRAW_NAME, EPOCH_NAME}), _KEPT,
+                           keep_sign_in=True)
         try:
             store.bump_epoch()                             # first: from here nothing older connects or is served
         except OSError as exc:
@@ -179,11 +180,14 @@ def _delete_all_but(data_dir: Path, keep) -> tuple[list[str], list[str]]:
     return errors, left
 
 
-def _report(reasons: list[str], deletion: tuple[list[str], list[str]], done: str) -> dict:
+def _report(reasons: list[str], deletion: tuple[list[str], list[str]], done: str, *,
+            keep_sign_in: bool = False) -> dict:
+    """The result; an incomplete full erase also says where to remove the
+    app's access, which a data-only erase, keeping the sign-in, does not."""
     errors, left = deletion
     if errors or left:
         reasons = reasons + ["could not delete " + ", ".join(errors or left)]
     if reasons:
-        return _result(False, f"The erase is not complete: {'; '.join(reasons)}. "
-                              f"Run it again; if it stays that way, remove the app's access at {PERMISSIONS_PAGE}.")
+        access = "" if keep_sign_in else f"; if it stays that way, remove the app's access at {PERMISSIONS_PAGE}"
+        return _result(False, f"The erase is not complete: {'; '.join(reasons)}. Run it again{access}.")
     return _result(True, f"{done} {_APPS}")

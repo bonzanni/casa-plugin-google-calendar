@@ -3,7 +3,6 @@ import json
 
 import pytest
 
-import server
 from helpers import served_schema, validated
 
 def casa_card(args: dict) -> list[str]:

@@ -34,7 +34,7 @@ from auth import SCOPES
 from google_mcp import (ConfirmationRequired, GoogleMcp, GoogleQuotaExceeded,
                         GoogleWriteUnconfirmed, GoogleSignInNeeded,
                         GoogleToolError, GoogleUnavailable)
-from token_store import Credential, TokenStore
+from token_store import Credential
 
 USER = "user@workspace.example.com"
 

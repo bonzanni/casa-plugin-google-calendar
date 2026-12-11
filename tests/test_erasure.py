@@ -402,3 +402,4 @@ def test_a_deletion_that_fails_is_incomplete_and_the_file_stays(tmp_path, monkey
     result = erasure.erase(store, keep_sign_in=True, revoke=google)
     assert result["erasure"] == "incomplete"
     assert (tmp_path / "cache" / "calendars.json").exists() and google.asked == []
+    assert erasure.PERMISSIONS_PAGE not in result["report"]     # the sign-in was kept on purpose

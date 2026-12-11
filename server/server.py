@@ -22,7 +22,7 @@ from casa_callback import CallbackUnavailable, CasaCallback
 from entries import Calendar, Entry, address, own_addresses
 from google_args import ARGUMENTS as GOOGLE_ARGUMENTS
 from google_mcp import GoogleMcp, GoogleWriteUnconfirmed
-from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_ALL, NOTIFY_NONE, RESPONSES, WITH_CREATE, WITH_UPDATE,
+from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_ALL, NOTIFY_NONE,
                           access_role, annotate, annotate_event, calendars, create_arguments,
                           delete_arguments, entry, events_in, omitted_guests, respond_arguments, update_arguments)
 from rules import (Changed, Refusal, answerable, no_guests, operator_organises, own_calendar, same_entry,
@@ -637,7 +637,7 @@ async def _calendar(calendar_id: str) -> Calendar:
     the next seven days, pageSize to one event); any other ID is read-only."""
     listed = calendars(await _calendars(), _auth.subject_email)
     if calendar_id and calendar_id != "primary":
-        found = next((c for c in listed if c.id == calendar_id), None)
+        found = next((c for c in listed if c.id.lower() == calendar_id.lower()), None)   # addresses ignore case
         if found is None:
             return Calendar(id=calendar_id, name=calendar_id, primary=False, role="reader")
     else:
@@ -773,9 +773,10 @@ def _changed_result(exc: Changed, event: dict, calendar: Calendar) -> str:
 
 
 
-# ── The writing tools and the erase tools, as served ──────────────────────
+# ── The writing tools and the erase tools ─────────────────────────────────
 #
-# Their bodies are written by later tasks; what is served is fixed here.
+# Each tool's served arguments, and the text describing them, are fixed by the
+# constants below; its body enforces the rules (rules.py) before Google is asked.
 
 # A string that may also be null: written as given, never parsed as JSON
 # (the SDK parses a string argument whose annotation is not plain `str`).
@@ -1157,8 +1158,10 @@ async def block_time(
 def _leave_service() -> None:
     """Out of service, in memory only: the Google client, the live credential
     and the calendar list read with it. The full erase runs this once Google
-    has answered and just before it deletes the files, so a busy lock or an
-    epoch that could not be raised leaves the server in service."""
+    has answered and just before it deletes the files. An erase that stops
+    before that does not run it: a busy lock changed nothing, and an epoch
+    written before its error takes the server out of service at the next
+    call's per-call check (`_recover`)."""
     global _google, _authenticated, _calendar_list
     _google = None
     _authenticated = False
