@@ -1203,6 +1203,24 @@ def test_a_notice_is_delivered_only_to_the_session_it_is_for(world, monkeypatch,
     assert notice in collect_pass(new, world.cb)["messages"]
 
 
+def test_a_link_from_0_1_0_is_judged_by_the_owner_of_its_stage(world, monkeypatch):
+    """A 0.1.0 link carries no owner; once the new client's session has
+    exchanged it, its stage does. Casa then reports the result claimed, to
+    whichever session asks."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"            # exchanged, staged, not verified yet
+    world.claim("h1")
+    old = _session(world, monkeypatch)
+    collect_pass(old, world.cb)
+    assert world.exchange.calls == ["code-h1"] and world.cb.acked == []
+    assert world.store.load_staged().refresh_token == "rt-N"
+    world.google.retryable = False
+    assert collect_pass(new, world.cb)["promoted"] and new.active_token == "rt-N"
+    assert world.exchange.calls == ["code-h1"] and world.cb.acked == ["h1"]
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):

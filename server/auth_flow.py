@@ -475,10 +475,14 @@ def _locked_pass(auth, cb) -> dict:
         out["promoted"] = True
 
     committed = _committed_generation(auth.store.load_active())
+    # A stage another session left here: its flow is that session's, whatever
+    # the link says (a link from 0.1.0 names no owner; its stage does).
+    staged = auth.store.load_staged()
+    theirs = staged.flow if staged is not None and not belongs_here(auth, staged.owner) else None
 
     for rec in cb.attempts():
         h = rec["state_hash"]
-        if not belongs_here(auth, attempt_owner(rec)):
+        if h == theirs or not belongs_here(auth, attempt_owner(rec)):
             # Left as it is, for the session that minted it: no collect, no
             # exchange, no ack. Casa expires it if that session never comes.
             if rec.get("status") == "result_ready":
