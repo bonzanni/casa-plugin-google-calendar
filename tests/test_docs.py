@@ -54,7 +54,7 @@ def test_readme_quotes_the_sentences_the_code_says():
     import auth_flow, erasure, google_mcp, token_store
     quoted = [token_store.READ_FAULT_TEXT, auth_flow.RETRY_TEXT, auth_flow.DROPPED_TEXT, auth_flow.OLD_SIGN_IN_TEXT,
               str(google_mcp.ConfirmationRequired("create_event", {}, [])),
-              erasure._DONE, erasure._NOTHING, erasure._KEPT, erasure.PERMISSIONS_PAGE]
+              erasure._DONE, erasure._ALREADY, erasure._NOTHING, erasure._KEPT, erasure.PERMISSIONS_PAGE]
     for sentence in quoted:
         assert sentence in README, sentence
     head, tail = auth_flow.WRONG_ACCOUNT_TEXT.split("{account}")[0], auth_flow.WRONG_ACCOUNT_TEXT.split("{configured}")[1]

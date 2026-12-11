@@ -219,8 +219,19 @@ def test_an_erase_after_a_sign_in_that_expired_is_still_complete(world):
     world.configure(OP)
     recover(world.auth, world.cb, revoke=world.revoke)
     assert world.store.load_stored("active") is None and world.withdrawn() == ["rt-A"]
-    assert erase(world)["erasure"] == "complete" and world.revoke.answers == ["already_invalid"]
+    out = erase(world)
+    assert out["erasure"] == "complete" and world.revoke.answers == ["already_invalid"]
+    assert out["report"] == ("Google confirmed the stored sign-in was already invalid. "       # nothing was withdrawn
+                             f"Google lists the apps with access to the account at {erasure.PERMISSIONS_PAGE}.")
     assert left(world) == sorted([LOCK_NAME, EPOCH_NAME])
+
+
+def test_an_erase_that_withdrew_one_token_says_so_whatever_the_others_answered(world):
+    world.connect("rt-A")
+    world.store.add_withdrawal("rt-old", OP)                                               # expired long ago
+    out = erase(world)
+    assert out["erasure"] == "complete" and sorted(world.revoke.answers) == ["already_invalid", "revoked"]
+    assert out["report"].startswith("Google confirmed the sign-in was withdrawn;")
 
 
 def test_a_withdrawal_that_cannot_be_written_leaves_the_stored_sign_in_where_it_is(world, monkeypatch):

@@ -60,11 +60,11 @@
       },
       {
         "name": "change_meeting",
-        "summary": "Change a calendar entry. Unless quiet is set, Google mails its guests, guests being added and, for a whole series, the guests on single dates: {current_title}"
+        "summary": "Change a calendar entry. Unless quiet is set, Google mails guests other than you (its own, any being added and, for a whole series, those on single dates): {current_title}"
       },
       {
         "name": "cancel_meeting",
-        "summary": "Cancel a calendar entry. Unless quiet is set, Google mails its guests and, for a whole series, the guests on single dates: {current_title}"
+        "summary": "Cancel a calendar entry. Unless quiet is set, Google mails guests other than you (its own and, for a whole series, those on single dates): {current_title}"
       },
       {
         "name": "respond_to_event",

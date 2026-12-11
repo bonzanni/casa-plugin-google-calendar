@@ -65,6 +65,7 @@ SIGN_IN_FILES = frozenset({ACTIVE_NAME, STAGED_NAME, NOTICE_NAME})
 
 _APPS = f"Google lists the apps with access to the account at {PERMISSIONS_PAGE}."
 _DONE = "Google confirmed the sign-in was withdrawn; it can take a few minutes to take effect everywhere."
+_ALREADY = "Google confirmed the stored sign-in was already invalid."      # no revoke took effect: none was live
 _NOTHING = "There was no stored sign-in to withdraw."
 _KEPT = "The Google Calendar sign-in files are kept; the plugin stores nothing else."
 
@@ -137,9 +138,10 @@ def erase(store, *, keep_sign_in: bool, revoke=None, before_delete=None) -> dict
             unreadable.append(WITHDRAW_NAME)
         for token in in_set:
             tokens.setdefault(token, [])
-        failed = False
+        failed = revoked = False
         for token, names in tokens.items():
             outcome, _detail = revoke(token)
+            revoked = revoked or outcome == "revoked"
             if outcome == "failed":
                 failed = True
                 keep.update(names)
@@ -155,7 +157,7 @@ def erase(store, *, keep_sign_in: bool, revoke=None, before_delete=None) -> dict
         reasons.append("Google did not confirm that a sign-in was withdrawn, so it is kept")
     if unreadable:
         reasons.append(", ".join(sorted(unreadable)) + " could not be read, so it is kept")
-    return _report(reasons, deletion, _DONE if tokens else _NOTHING)
+    return _report(reasons, deletion, _DONE if revoked else _ALREADY if tokens else _NOTHING)
 
 
 def _delete_all_but(data_dir: Path, keep) -> tuple[list[str], list[str]]:
