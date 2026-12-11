@@ -1,16 +1,36 @@
 """Google's own argument descriptions, per tool, from the recorded tools/list.
 
-Generated from tests/fixtures/tools_list.json, from the repo's root, by:
+Each is Google's description with its whitespace normalised; an argument that
+takes Google's values or one of its objects also gets "Takes:" and those
+values, or the object's fields with Google's descriptions of them (output-only
+fields left out). Generated from tests/fixtures/tools_list.json, from the
+repo's root, by the code below (test_every_google_tool_has_descriptions runs
+it too); the module is this docstring, then "ARGUMENTS = " and `body`:
 
     import json, pprint
-    tools = json.load(open("tests/fixtures/tools_list.json"))["tools"]
-    arguments = {
-        t["name"]: {name: " ".join(p["description"].split())
-                    for name, p in t["inputSchema"].get("properties", {}).items()
-                    if p.get("description", "").strip()}
-        for t in tools}
+    schemas = {t["name"]: t["inputSchema"] for t in json.load(open("tests/fixtures/tools_list.json"))["tools"]}
+
+    def text(p):
+        return " ".join(p.get("description", "").split())
+
+    def takes(p, defs):
+        p = {**defs.get(p.get("$ref", "").rsplit("/", 1)[-1], {}), **p}
+        if p.get("type") == "array":
+            return "a list of " + takes(p["items"], defs)
+        if "enum" in p:
+            return " | ".join(f'"{value}"' for value in p["enum"])
+        if "properties" in p:
+            return "{" + ", ".join(f'"{name}": {takes(f, defs)}' + (f" ({text(f)})" if text(f) else "")
+                                   for name, f in p["properties"].items() if not f.get("readOnly")) + "}"
+        return p["type"]
+
+    def described(p, defs):
+        own = p.get("items", p)
+        return text(p).rstrip(".") + f". Takes: {takes(p, defs)}." if "$ref" in own or "enum" in own else text(p)
+
+    arguments = {tool: {name: described(p, s.get("$defs", {})) for name, p in s.get("properties", {}).items() if text(p)}
+                 for tool, s in schemas.items()}
     body = pprint.pformat(arguments, width=116, sort_dicts=False)
-    # written out as: this docstring, then "ARGUMENTS = " + body
 """
 
 ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar containing the events. Email address - can be '
@@ -21,7 +41,9 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                             '`startTime`, including when passing `startTime` + 7 days: no UTC offset and no '
                             'trailing `Z`.',
                  'eventType': 'Optional. The event types to return. If empty, only the following event types are '
-                              'returned: `DEFAULT`, `OUT_OF_OFFICE`, `FOCUS_TIME`, `FROM_GMAIL`',
+                              'returned: `DEFAULT`, `OUT_OF_OFFICE`, `FOCUS_TIME`, `FROM_GMAIL`. Takes: a list of '
+                              '"EVENT_TYPE_UNSPECIFIED" | "DEFAULT" | "OUT_OF_OFFICE" | "FOCUS_TIME" | '
+                              '"WORKING_LOCATION" | "BIRTHDAY" | "FROM_GMAIL".',
                  'eventTypeFilter': 'Optional. Deprecated: use `eventType` instead.',
                  'fullText': 'Optional. Free-form case-insensitive search matching title, description, location, '
                              'or attendees. Matches events containing all query terms verbatim (AND search).',
@@ -52,7 +74,10 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                                     'in `omittedAttendees`.',
                   'durationMinutes': 'Optional. Min duration of free slot in minutes. Default: `30`.',
                   'endTime': 'Required. Query interval end (ISO 8601). Follows the same rules as `startTime`.',
-                  'preferences': 'Preferences to find suggested time.',
+                  'preferences': 'Preferences to find suggested time. Takes: {"endHour": string (Preferred end '
+                                 'hour as "HH:mm" (24-hour format).), "excludeWeekends": boolean (Exclude '
+                                 'weekends.), "pageSize": integer (Max number of slots to return. Default: `5`.), '
+                                 '"startHour": string (Preferred start hour as "HH:mm" (24-hour format).)}.',
                   'startTime': 'Required. Query interval start (ISO 8601). Pass the local time with no UTC offset '
                                'and no trailing `Z` (for example `2026-04-30T10:00:00`); only include an offset if '
                                'the user themselves stated one. If the user named a time zone, leave this without '
@@ -69,12 +94,24 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                             'the first day and `endTime` on the day after the last day. Do NOT limit a whole day '
                             'to working hours. For `OUT_OF_OFFICE` and `FOCUS_TIME`, leave this unset and use '
                             'midnight-to-midnight times.',
-                  'attachments': 'Optional. File attachments.',
+                  'attachments': 'Optional. File attachments. Takes: a list of {"fileUrl": string (Required. URL '
+                                 'link to the attachment.), "title": string (Optional. Attachment title.)}.',
                   'attendeeEmails': 'Optional. Deprecated: use `attendees` instead.',
                   'attendees': "Optional. Attendees of the event. For events that are created on the user's "
                                'primary calendar with at least one other attendee, the current user will '
-                               'automatically be added as an attendee if not already included.',
-                  'availability': 'Optional. Availability setting.',
+                               'automatically be added as an attendee if not already included. Takes: a list of '
+                               '{"additionalGuests": integer (Optional. Number of additional guests. Default: '
+                               '`0`.), "displayName": string (Optional. Name.), "email": string (Required. '
+                               'Attendee\'s email address.), "optionalAttendee": boolean (Optional. Whether '
+                               'attendee is optional. Default: `false`.), "resource": boolean (Optional. Whether '
+                               'attendee is a resource (for example, room). Immutable, can only be set when the '
+                               'attendee is initially added. Default: `false`.), "responseStatus": string '
+                               '(Optional. Response status. Possible values are: * `needsAction` - Attendee has '
+                               'not responded to the invitation (recommended for new events). * `declined` - '
+                               'Attendee has declined the invitation. * `tentative` - Attendee has tentatively '
+                               'accepted the invitation. * `accepted` - Attendee has accepted the invitation.)}.',
+                  'availability': 'Optional. Availability setting. Takes: "AVAILABILITY_UNSPECIFIED" | '
+                                  '"AVAILABILITY_BUSY" | "AVAILABILITY_FREE".',
                   'calendarId': 'Optional. ID of the calendar to create the event on. Email address - can be '
                                 'resolved using `list_calendars`. Default: primary calendar.',
                   'colorId': 'Optional. The color of the event. For a list of color IDs, refer to the '
@@ -82,14 +119,23 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                   'description': 'Optional. Description. Can contain HTML.',
                   'endTime': 'Required. End time (ISO 8601, for example `2026-04-30T11:00:00`). Follows the same '
                              'rules as `startTime`.',
-                  'eventType': 'Optional. Type of the event.',
+                  'eventType': 'Optional. Type of the event. Takes: "EVENT_TYPE_UNSPECIFIED" | "DEFAULT" | '
+                               '"OUT_OF_OFFICE" | "FOCUS_TIME" | "WORKING_LOCATION" | "BIRTHDAY" | "FROM_GMAIL".',
                   'googleMeetUrl': 'Optional. Specific Google Meet URL or meeting ID. Overrides '
                                    '`addGoogleMeetUrl`.',
-                  'guestPermissions': 'Optional. Guest permissions.',
+                  'guestPermissions': 'Optional. Guest permissions. Takes: {"guestsCanInviteOthers": boolean '
+                                      '(Optional. Whether guests can invite others.), "guestsCanModify": boolean '
+                                      '(Optional. Whether guests can modify the event.), "guestsCanSeeGuests": '
+                                      'boolean (Optional. Whether guests can see other guests.)}.',
                   'location': 'Optional. Location.',
                   'notificationLevel': 'Optional. Which email notification should be sent for this event update. '
-                                       'Default: `ALL`.',
-                  'overrideReminders': 'Optional. Reminders override calendar defaults.',
+                                       'Default: `ALL`. Takes: "NOTIFICATION_LEVEL_UNSPECIFIED" | "NONE" | '
+                                       '"EXTERNAL_ONLY" | "ALL".',
+                  'overrideReminders': 'Optional. Reminders override calendar defaults. Takes: a list of '
+                                       '{"method": string (Required. Delivery method. Possible values are: * '
+                                       '`email` - Reminders are sent via email. * `popup` - Reminders are sent via '
+                                       'a UI popup.), "minutes": integer (Required. Minutes in advance that the '
+                                       'reminder is triggered.)}.',
                   'recurrenceData': 'Optional. Recurrence rules as `RRULE`, `RDATE`, or `EXDATE` strings (per RFC '
                                     '5545).',
                   'startTime': 'Required. Start time (ISO 8601, for example `2026-04-30T10:00:00`). Pass the local '
@@ -113,18 +159,44 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                                 'event is public and event details are visible to all readers of the calendar. - '
                                 '`private` - Only event attendees may view event details.',
                   'workingLocationProperties': 'Optional. Working location properties (if `eventType` is '
-                                               '`WORKING_LOCATION`).'},
+                                               '`WORKING_LOCATION`). Takes: {"customLocationLabel": string '
+                                               '(Optional. The label for a custom location. Required if type is '
+                                               '`CUSTOM_LOCATION`. Only one of this field or officeLocation should '
+                                               'be set.), "officeLocation": {"buildingId": string (Optional. The '
+                                               'building ID.), "deskId": string (Optional. The desk ID.), '
+                                               '"floorId": string (Optional. The floor ID.), "floorSectionId": '
+                                               'string (Optional. The floor section ID.), "label": string '
+                                               '(Optional. Human-readable label for the office location.)} '
+                                               '(Optional. The office location details. Required if type is '
+                                               '`OFFICE_LOCATION`. Only one of this field or customLocationLabel '
+                                               'should be set.), "type": "WORKING_LOCATION_TYPE_UNSPECIFIED" | '
+                                               '"HOME_OFFICE" | "CUSTOM_LOCATION" | "OFFICE_LOCATION" (Optional. '
+                                               'Working location type.)}.'},
  'update_event': {'addGoogleMeetUrl': 'Optional. If true, creates or updates a Google Meet URL for the event. '
                                       'Ignored if Meet is disabled.',
-                  'addedAttachments': 'Optional. File attachments to add to the event.',
+                  'addedAttachments': 'Optional. File attachments to add to the event. Takes: a list of '
+                                      '{"fileUrl": string (Required. URL link to the attachment.), "title": string '
+                                      '(Optional. Attachment title.)}.',
                   'addedAttendeeEmails': 'Optional. Deprecated: use `addedAttendees` instead.',
-                  'addedAttendees': 'Optional. Attendees to add to the event.',
+                  'addedAttendees': 'Optional. Attendees to add to the event. Takes: a list of '
+                                    '{"additionalGuests": integer (Optional. Number of additional guests. Default: '
+                                    '`0`.), "displayName": string (Optional. Name.), "email": string (Required. '
+                                    'Attendee\'s email address.), "optionalAttendee": boolean (Optional. Whether '
+                                    'attendee is optional. Default: `false`.), "resource": boolean (Optional. '
+                                    'Whether attendee is a resource (for example, room). Immutable, can only be '
+                                    'set when the attendee is initially added. Default: `false`.), '
+                                    '"responseStatus": string (Optional. Response status. Possible values are: * '
+                                    '`needsAction` - Attendee has not responded to the invitation (recommended for '
+                                    'new events). * `declined` - Attendee has declined the invitation. * '
+                                    '`tentative` - Attendee has tentatively accepted the invitation. * `accepted` '
+                                    '- Attendee has accepted the invitation.)}.',
                   'allDay': 'Optional. Changes the event to all-day. Set this to true when the user asks to move '
                             'the event to one or more whole days, with `startTime` on the first day and `endTime` '
                             'on the day after the last day. If set, `startTime`/`endTime` must also be provided. '
                             'For `OUT_OF_OFFICE` and `FOCUS_TIME` events, leave this unset and use '
                             'midnight-to-midnight times.',
-                  'availability': 'Optional. Whether the event blocks time on the calendar.',
+                  'availability': 'Optional. Whether the event blocks time on the calendar. Takes: '
+                                  '"AVAILABILITY_UNSPECIFIED" | "AVAILABILITY_BUSY" | "AVAILABILITY_FREE".',
                   'calendarId': 'Optional. ID of the calendar containing the event. Email address - can be '
                                 'resolved using `list_calendars`. Default: primary calendar.',
                   'colorId': 'Optional. New color of the event. For a list of color IDs, refer to the '
@@ -134,11 +206,20 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                   'eventId': 'Required. Event ID. Can be resolved using `list_events` or `search_events`.',
                   'googleMeetUrl': 'Optional. Allows attaching an existing Google Meet URL or meeting ID to the '
                                    'event. Overrides the value of `addGoogleMeetUrl`.',
-                  'guestPermissions': 'Optional. Guest permission settings for this event.',
+                  'guestPermissions': 'Optional. Guest permission settings for this event. Takes: '
+                                      '{"guestsCanInviteOthers": boolean (Optional. Whether guests can invite '
+                                      'others.), "guestsCanModify": boolean (Optional. Whether guests can modify '
+                                      'the event.), "guestsCanSeeGuests": boolean (Optional. Whether guests can '
+                                      'see other guests.)}.',
                   'location': 'Optional. New location.',
                   'notificationLevel': 'Optional. Email notification to send for this event update. Default: '
-                                       '`NONE` for room-only updates, `ALL` otherwise.',
-                  'overrideReminders': 'Optional. If set, replaces all existing reminders for the event.',
+                                       '`NONE` for room-only updates, `ALL` otherwise. Takes: '
+                                       '"NOTIFICATION_LEVEL_UNSPECIFIED" | "NONE" | "EXTERNAL_ONLY" | "ALL".',
+                  'overrideReminders': 'Optional. If set, replaces all existing reminders for the event. Takes: a '
+                                       'list of {"method": string (Required. Delivery method. Possible values are: '
+                                       '* `email` - Reminders are sent via email. * `popup` - Reminders are sent '
+                                       'via a UI popup.), "minutes": integer (Required. Minutes in advance that '
+                                       'the reminder is triggered.)}.',
                   'removedAttachmentFileUrls': 'Optional. File attachments to remove from the event.',
                   'removedAttendeeEmails': 'Optional. The attendees of the event to remove, as email addresses.',
                   'startTime': 'Optional. New start time (ISO 8601). Preserves duration if updating only start. '
@@ -165,12 +246,14 @@ ARGUMENTS = {'list_events': {'calendarId': 'Optional. ID of the calendar contain
                                 'resolved using `list_calendars`. Default: primary calendar.',
                   'eventId': 'Required. The ID of the event to delete.',
                   'notificationLevel': 'Optional. Which email notification should be sent for this event update. '
-                                       'Default: `ALL`.'},
+                                       'Default: `ALL`. Takes: "NOTIFICATION_LEVEL_UNSPECIFIED" | "NONE" | '
+                                       '"EXTERNAL_ONLY" | "ALL".'},
  'respond_to_event': {'calendarId': 'Optional. ID of the calendar containing the event. Email address - can be '
                                     'resolved using `list_calendars`. Default: primary calendar.',
                       'eventId': 'Required. The ID of the event to respond to.',
                       'notificationLevel': 'Optional. Which email notification should be sent for this event '
-                                           'update. Default: `EXTERNAL_ONLY`.',
+                                           'update. Default: `EXTERNAL_ONLY`. Takes: '
+                                           '"NOTIFICATION_LEVEL_UNSPECIFIED" | "NONE" | "EXTERNAL_ONLY" | "ALL".',
                       'responseComment': "Optional. The user's comment attached to the response.",
                       'responseStatus': "Required. The new user's response status of the event. Possible values "
                                         'are: - `declined` - The attendee has declined the invitation. - '

@@ -800,8 +800,9 @@ D_ACTION_CHANGE = ("The first value for one meeting or one date. The whole-serie
                    "ID gives it.")
 D_ACTION_CANCEL = D_ACTION_CHANGE
 D_TITLE = "The title of the new entry."
-D_START = "When it starts: a date for an all-day entry, else a date and time."
-D_END = "When it ends: the day after the last day for an all-day entry, else a date and time."
+D_START = ("When it starts: a local date and time with no UTC offset unless the user named one "
+           "(2026-12-21T10:00:00). For a whole day, also set with_allDay true and start on the first day.")
+D_END = "When it ends, written like the start. For a whole day, with with_allDay true: the day after the last day."
 D_DESCRIPTION = "Notes for the entry; may be empty."
 D_LOCATION = "Where it takes place; may be empty."
 D_TITLE_READ = "The entry's title exactly as you read it; empty if it had none."

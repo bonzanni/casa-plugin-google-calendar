@@ -74,8 +74,9 @@ def test_nothing_to_change_is_refused_before_anything(fake, given):
     assert str(e.value) == NOTHING and fake.calls == []
 
 
-def test_update_on_a_calendar_not_owned_is_refused(fake):
-    with pytest.raises(Refusal) as e: run(server.update_event, eventId=IDS["timed"], calendarId=WRITER.id, change_title="Dentist")
+@pytest.mark.parametrize("tool", ["update_event", "delete_event"])
+def test_update_or_delete_on_a_calendar_not_owned_is_refused(fake, tool):
+    with pytest.raises(Refusal) as e: run(getattr(server, tool), **OK_CALL[tool], calendarId=WRITER.id)
     assert str(e.value).startswith("That calendar is not yours") and fake.writes == []
 
 

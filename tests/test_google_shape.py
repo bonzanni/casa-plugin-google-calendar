@@ -1,3 +1,6 @@
+import textwrap
+from pathlib import Path
+
 import pytest
 
 import google_args
@@ -170,7 +173,26 @@ def test_every_google_name_we_send_is_in_the_recorded_schema():
 def test_with_options_never_carry_the_plugins_own_arguments():
     assert not (set(WITH_CREATE_EVENT) | set(WITH_UPDATE)) & NEVER_PASSED
 
-def test_every_google_tool_has_descriptions():
-    assert google_args.ARGUMENTS == {tool: {name: " ".join(p["description"].split())
-                                            for name, p in SCHEMA[tool]["properties"].items()
-                                            if p.get("description", "").strip()} for tool in SCHEMA}
+def test_every_google_tool_has_descriptions(monkeypatch):
+    """google_args.py is what its docstring's code makes of the recorded tools/list."""
+    monkeypatch.chdir(Path(__file__).parents[1])
+    code = textwrap.dedent(google_args.__doc__.split(":\n\n", 1)[1])
+    made = {}
+    exec(code, made)
+    assert set(google_args.ARGUMENTS) == set(SCHEMA) and google_args.ARGUMENTS == made["arguments"]
+
+def test_option_shapes_and_values_are_googles():
+    args = google_args.ARGUMENTS
+    for tool, name, shown in [
+            ("suggest_time", "preferences", ('"startHour": string', '"endHour": string', '"HH:mm"', '"excludeWeekends"',
+                                            '"pageSize"')),
+            ("create_event", "workingLocationProperties", ('"type": "WORKING_LOCATION_TYPE_UNSPECIFIED" | "HOME_OFFICE" | '
+                                                          '"CUSTOM_LOCATION" | "OFFICE_LOCATION"', '"customLocationLabel"',
+                                                          '"officeLocation": {"buildingId"')),
+            ("create_event", "availability", ('"AVAILABILITY_BUSY"', '"AVAILABILITY_FREE"')),
+            ("update_event", "guestPermissions", ('"guestsCanModify": boolean',)),
+            ("update_event", "overrideReminders", ('a list of {"method": string',)),
+            ("update_event", "addedAttachments", ('a list of {"fileUrl": string',)),
+            ("list_events", "eventType", ('"WORKING_LOCATION"', '"BIRTHDAY"'))]:
+        assert all(text in args[tool][name] for text in shown), (tool, name)
+    assert '"timeZone"' not in args["create_event"]["workingLocationProperties"]      # output only

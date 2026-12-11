@@ -175,8 +175,10 @@ Google Calendar.
 ## Working location
 
 Made with `create_event`, `with_eventType` `WORKING_LOCATION` and
-`with_workingLocationProperties`. Google's `list_events` leaves out Working location and birthday
-entries unless its `eventType` asks for them.
+`with_workingLocationProperties`: `{"type": "HOME_OFFICE"}`, `{"type": "CUSTOM_LOCATION",
+"customLocationLabel": "…"}` or `{"type": "OFFICE_LOCATION", "officeLocation": {"label": "…"}}`
+(its description gives every field). Google's `list_events` leaves out Working location and
+birthday entries unless its `eventType` asks for them (`WORKING_LOCATION`, `BIRTHDAY`).
 
 ## Recurring entries
 
@@ -207,8 +209,9 @@ meetings looked like, which you can list. Propose; do not decide. For a meeting 
 approval card is the confirmation. When `guests_not_checked` is present, say whose calendars could
 not be checked.
 
-`suggest_time` gives free stretches, nights included unless its preferences bound the hours: offer
-meeting-sized times within sensible hours. This stage has no travel tool. For travel, work from
+`suggest_time` gives free stretches, nights included unless its `preferences` bound the hours
+(`{"startHour": "09:00", "endHour": "18:00", "excludeWeekends": true}`): offer meeting-sized times
+within sensible hours. This stage has no travel tool. For travel, work from
 what the user has told you and from where the neighbouring entries are; ask when it matters and you
 do not know, and never state a precise travel time you were not given.
 
