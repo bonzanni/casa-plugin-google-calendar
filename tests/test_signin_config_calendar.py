@@ -48,6 +48,17 @@ def test_googles_calendar_mcp_server_and_the_tools_that_write_through_it():
         {"create_event", "update_event", "delete_event", "respond_to_event"})
 
 
+def test_a_write_that_may_have_been_made_says_to_read_the_entry_before_trying_again():
+    """When Google's answer to a write is lost, the change may have been
+    made. Both sentences the library then gives for a Calendar write end by
+    saying so and by asking for a read first: a blind retry could make the
+    entry twice."""
+    again = "read the entry before trying again."
+    assert CONFIG.mcp.check_suffix == f"Nothing confirms whether the change was made: {again}"
+    assert CONFIG.mcp.unconfirmed_text == (
+        f"Google may have made the change, but its answer could not be read; {again}")
+
+
 def test_the_link_kind_the_settings_and_the_callback_are_the_plugins_own():
     assert CONFIG.mint_kind == "google-calendar-oauth"
     assert (CONFIG.client_id_env, CONFIG.client_secret_env, CONFIG.user_email_env) == (
