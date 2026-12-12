@@ -30,6 +30,26 @@ from test_manifest import _manifest, _qualified
 ROOT = Path(__file__).resolve().parent.parent
 CLIENT_PROTOCOL = "2025-11-25"
 TIMEOUT_S = 30
+# What the CLI opens with.
+_HELLO = {
+    "protocolVersion": CLIENT_PROTOCOL,
+    "capabilities": {"roots": {}},
+    "clientInfo": {"name": "claude-code", "version": "2.1.293"},
+}
+
+
+def _settings(data_dir) -> dict:
+    """The environment Casa starts the server in, with its three settings."""
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "PYTHONPATH": str(ROOT / "server" / "vendor"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GOOGLE_CALENDAR_CLIENT_ID": "dummy-client-id.apps.googleusercontent.com",
+        "GOOGLE_CALENDAR_CLIENT_SECRET": "dummy-secret",
+        "GOOGLE_CALENDAR_USER_EMAIL": "operator@example.com",
+        "CLAUDE_PLUGIN_ROOT": str(ROOT),
+        "CLAUDE_PLUGIN_DATA": str(data_dir),
+    }
 
 
 class _StdioPeer:
@@ -37,21 +57,11 @@ class _StdioPeer:
     so a silent server fails the test instead of hanging it."""
 
     def __init__(self, data_dir, launcher=None):
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "PYTHONPATH": str(ROOT / "server" / "vendor"),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "GOOGLE_CALENDAR_CLIENT_ID": "dummy-client-id.apps.googleusercontent.com",
-            "GOOGLE_CALENDAR_CLIENT_SECRET": "dummy-secret",
-            "GOOGLE_CALENDAR_USER_EMAIL": "operator@example.com",
-            "CLAUDE_PLUGIN_ROOT": str(ROOT),
-            "CLAUDE_PLUGIN_DATA": str(data_dir),
-        }
         self.proc = subprocess.Popen(
             [sys.executable, str(ROOT / "server" / "server.py")] if launcher is None
             else [sys.executable, "-c", launcher],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, env=env, cwd=str(data_dir))
+            text=True, env=_settings(data_dir), cwd=str(data_dir))
         self._lines = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
         self._next_id = 0
@@ -104,11 +114,7 @@ def connect(tmp_path):
     def start(launcher=None):
         p = _StdioPeer(data, launcher)
         peers.append(p)
-        answer = p.request("initialize", {
-            "protocolVersion": CLIENT_PROTOCOL,
-            "capabilities": {"roots": {}},
-            "clientInfo": {"name": "claude-code", "version": "2.1.293"},
-        })
+        answer = p.request("initialize", _HELLO)
         assert "error" not in answer, answer
         p.initialized = answer["result"]
         p.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -194,3 +200,27 @@ def test_unexpected_failure_keeps_its_text(connect):
     assert "error" not in answer, answer
     assert answer["result"]["isError"] is True
     assert "x-transport-broke" in _text(answer["result"])
+
+
+def test_a_server_started_without_one_of_its_settings_exits_and_says_which(tmp_path):
+    """The server checks its three settings before it serves anything, and a
+    missing one ends the process with the setting's name on stderr. Without
+    that check at its start it would answer the handshake, list its tools,
+    and tell the agent to run a setup that can never work.
+
+    The CLI's opening request is already waiting on the server's input, and
+    the input ends after it: a server that served anyway answers it on
+    stdout and then ends, instead of holding the test."""
+    data = tmp_path / "data"
+    env = _settings(data)
+    del env["GOOGLE_CALENDAR_USER_EMAIL"]
+    hello = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": _HELLO})
+    started = subprocess.run(
+        [sys.executable, str(ROOT / "server" / "server.py")],
+        input=hello + "\n", capture_output=True, text=True, env=env,
+        cwd=str(tmp_path), timeout=TIMEOUT_S)
+    assert started.returncode == 1, started.stderr
+    assert ("Google Calendar plugin misconfigured: missing env var(s): GOOGLE_CALENDAR_USER_EMAIL"
+            in started.stderr), started.stderr
+    assert started.stdout == ""                    # the handshake was not answered
+    assert list(data.iterdir()) == []              # and nothing to sign in with was written
