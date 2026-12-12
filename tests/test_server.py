@@ -10,6 +10,9 @@ adds: nothing to a result, the gate on every tool, and the two hooks.
 """
 import inspect
 import json
+import os
+import subprocess
+import sys
 import time
 
 import pytest
@@ -65,6 +68,45 @@ def test_the_server_holds_one_sign_in_wired_to_its_two_hooks():
     assert signin.auth.on_activate is server._on_activate
     assert signin.service.on_leave is server._on_leave
     assert str(signin.store.dir) == server.PLUGIN_DATA
+
+
+# The server module, imported by a new process, says where its own sign-in
+# found Casa's callback route.
+_ROUTE_FOUND = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import server
+print(server._signin.cb.resolve().redirect_uri)
+"""
+
+
+def test_the_servers_sign_in_finds_the_callback_route_casa_opened_for_the_plugins_directory(
+        make_signin_world, tmp_path):
+    """Casa opens the callback route under the directory the plugin is
+    installed in, which it names in CLAUDE_PLUGIN_ROOT. A sign-in built on
+    any other directory finds no route: every setup would answer that the
+    route is not open, and no sign-in could ever be collected.
+
+    The module builds its sign-in when it is imported, from the settings of
+    that moment, so the question is put to a new process started the way
+    Casa starts the server. That process has an empty data directory and no
+    OAuth client: it holds no sign-in and asks Google nothing.
+    """
+    casa = make_signin_world(CONFIG).casa          # Casa, with the route open for casa.plugin_root
+    data = tmp_path / "data"
+    server_dir = os.path.dirname(os.path.abspath(server.__file__))
+    asked = subprocess.run(
+        [sys.executable, "-c", _ROUTE_FOUND, server_dir],
+        env={"PATH": os.environ.get("PATH", ""),
+             "PYTHONPATH": os.path.join(server_dir, "vendor"),
+             "PYTHONDONTWRITEBYTECODE": "1",
+             "CLAUDE_PLUGIN_ROOT": str(casa.plugin_root),
+             "CLAUDE_PLUGIN_DATA": str(data),
+             "CASA_CALLBACK_SPOOL_ROOT": str(casa.spool_root)},
+        cwd=str(tmp_path), capture_output=True, text=True, timeout=60)
+    assert asked.returncode == 0, asked.stderr
+    assert asked.stdout.strip() == casa.redirect_uri
+    assert not data.exists()                       # importing the server writes nothing
 
 
 def test_every_served_tool_is_a_sign_in_tool_or_a_gated_calendar_tool():
