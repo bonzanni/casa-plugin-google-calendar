@@ -6,6 +6,14 @@ it in-process, so none of them would notice an SDK that stopped answering
 that handshake, or that answered with a protocol revision the CLI does not
 know. Raw newline-delimited JSON-RPC is written here on purpose: it is what
 the CLI sends, and it does not depend on the vendored SDK's own client.
+
+The server started here is a separate process, so the network guard the
+tests run under does not cover it. It is given nothing to sign in with
+instead: a data directory that starts empty (no stored sign-in, no waiting
+one) and settings that name no real OAuth client. A server with no sign-in
+has nothing to refresh and nothing to exchange, so no call it serves asks
+Google anything; each test ends by checking that the directory still holds
+no sign-in.
 """
 import json
 import os
@@ -90,9 +98,11 @@ def connect(tmp_path):
     """Starts a server (server.py itself, or `launcher` run with -c) and
     completes the handshake."""
     peers = []
+    data = tmp_path / "data"
+    data.mkdir()
 
     def start(launcher=None):
-        p = _StdioPeer(tmp_path, launcher)
+        p = _StdioPeer(data, launcher)
         peers.append(p)
         answer = p.request("initialize", {
             "protocolVersion": CLIENT_PROTOCOL,
@@ -109,6 +119,8 @@ def connect(tmp_path):
     finally:
         for p in peers:
             p.close()
+    # Nothing to sign in with, from the first call to the last.
+    assert [f.name for f in data.iterdir() if f.name != "collect.lock"] == []
 
 
 @pytest.fixture
@@ -169,9 +181,9 @@ class _Backend:
     async def call(self, tool, arguments, *, confirm="none"):
         raise RuntimeError("x-transport-broke")
 
-server._require_auth = lambda: None
+server._signin.require = lambda: None
 server._google = _Backend()
-server._startup()
+server._signin.startup()
 server.mcp.run()
 """
 

@@ -1,95 +1,70 @@
-"""Nothing is ever revoked at Google (#3).
+"""Nothing is ever revoked at Google.
 
-Google's revoke endpoint ends every client of the Google Cloud project, so in
-a project the Gmail, Calendar and Drive plugins share, one revoke signs all
-three out. A token the plugin lets go of is deleted instead. These run the
-real CalendarAuth, TokenStore and CasaCallback (the `world` fixture); conftest's
-`revokes` records every request to a revoke endpoint without sending it.
+Google's revoke endpoint ends every client of the Google Cloud project, so
+in a project the Gmail, Calendar and Drive plugins share, one revoke signs
+all three out. A token the plugin lets go of is deleted instead.
+
+The sign-in library carries its own checks of this (`tests/signin/`): its
+source is scanned for a revoke URL, and one test drives every path of the
+sign-in under the network guard. What is checked here is the plugin's own
+part: none of its modules holds a revoke URL, and a sign-in driven through
+the server's tools, from setup to the full erase, asks for none.
 """
 import json
+import re
+from pathlib import Path
 
-import pytest
+import server
+from casa_google_signin.testing.fake_casa import state_hash
+from helpers import OP, run
+from signin_config import CONFIG
 
-import auth_flow
-import erasure
-from auth_flow import OLD_SIGN_IN_TEXT
-
-OP = "operator@example.com"
-JO = "jo@example.org"
-
-
-def _collect(world):
-    return auth_flow.collect_pass(world.auth, world.cb)
-
-
-def test_no_path_asks_google_to_revoke(world, revokes):
-    world.attempt("h1", token="rt-A"); assert _collect(world)["promoted"]                  # connected
-    world.attempt("h2", token="rt-jo", account=JO); assert not _collect(world)["promoted"]  # wrong account
-    world.attempt("h3", token="rt-B"); assert _collect(world)["promoted"]                  # replaces rt-A
-    world.stage("rt-S"); world.store.bump_epoch()                                          # a stage an erase hid
-    world.attempt("h4", token="rt-C"); assert _collect(world)["promoted"]                  # held stage, then exchange
-    world.google.retryable = {"rt-U"}; world.stage("rt-U", age=600)
-    _collect(world)                                                                         # unverified, dropped
-    world.google.retryable = False
-    world.configure(JO)
-    world.attempt("h5", token="rt-jo2", account=JO); assert _collect(world)["promoted"]    # account switch
-    world.google.other_clients.add("rt-jo2"); world.configure(JO)
-    assert world.auth.load_active() is False                                               # terminal: invalid_grant
-    world.attempt("h6", token="rt-jo3", account=JO); _collect(world)
-    assert erasure.erase(world.store, keep_sign_in=False)["erasure"] == "complete"         # full erase
-    assert revokes == []
+SERVER = Path(__file__).resolve().parent.parent / "server"
+# A revoke URL or path, not the word: prose that says a token is never
+# revoked does not match.
+_REVOKE_PATH = re.compile(r"/revoke(?![\w-])")
 
 
-@pytest.mark.parametrize("slot", ["active", "staged"])
-def test_a_token_the_plugin_lets_go_of_is_deleted(world, revokes, slot):
-    """A wrong-account stage, and an active sign-in a newer one replaces."""
-    world.connect("rt-A")
-    if slot == "staged":
-        world.attempt("h2", token="rt-jo", account=JO)
-    else:
-        world.attempt("h2", token="rt-B")
-    _collect(world)
-    files = " ".join(p.read_text() for p in world.store.dir.iterdir() if p.is_file())
-    assert ("rt-jo" if slot == "staged" else "rt-A") not in files and revokes == []
+def _own_modules():
+    """The plugin's own modules: everything in server/ but the vendored
+    dependencies and the sign-in library, which has this check of its own."""
+    return sorted(path for path in SERVER.glob("*.py"))
 
 
-def test_the_full_erase_deletes_a_sign_in_it_cannot_read(world, revokes):
-    world.attempt("h1", token="rt-A"); _collect(world)
-    with world.unreadable("active"):
-        result = erasure.erase(world.store, keep_sign_in=False)
-    assert result["erasure"] == "complete" and revokes == []
-    assert not (world.store.dir / "oauth_token.json").exists()
+def test_no_module_of_the_plugin_holds_a_revoke_url():
+    modules = _own_modules()
+    assert {"server.py", "signin_config.py"} <= {path.name for path in modules}
+    found = [f"{path.name}:{number}: {line.strip()}"
+             for path in modules
+             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if _REVOKE_PATH.search(line)]
+    assert found == []
 
 
-def test_the_full_erase_says_how_to_withdraw_the_access_at_google(world, revokes):
-    world.attempt("h1", token="rt-A"); _collect(world)
-    report = erasure.erase(world.store, keep_sign_in=False)["report"]
-    assert "was not withdrawn" in report and "https://myaccount.google.com/permissions" in report
-    assert "every Casa plugin that shares" in report and "OAuth client" in report and "30 days" in report
+def test_the_pattern_matches_a_revoke_url_and_not_the_word():
+    for text in ('URL = "https://oauth2.googleapis.com/revoke"', "'https://accounts.google.com/o/oauth2/revoke?token='"):
+        assert _REVOKE_PATH.search(text), text
+    for text in ("# the plugin never asks Google to revoke a token", '"/revoked"'):
+        assert not _REVOKE_PATH.search(text), text
 
 
-def test_the_data_only_erase_deletes_a_withdrawal_set_left_by_0_1_0(world, revokes):
-    world.attempt("h1", token="rt-A"); _collect(world)
-    (world.store.dir / "withdraw.json").write_text(json.dumps({"v": 1, "tokens": [{"token": "rt-old", "account": OP}]}))
-    assert erasure.erase(world.store, keep_sign_in=True)["erasure"] == "complete"
-    assert not (world.store.dir / "withdraw.json").exists()
-    assert world.store.load_active().refresh_token == "rt-A" and revokes == []
+def test_no_tool_asks_google_to_revoke_from_the_first_setup_to_the_full_erase(server_world, no_network):
+    world = server_world.world
+    json.loads(server.setup_google_calendar())               # a link, used: the first sign-in
+    state, _meta = world.casa.mints[-1]
+    world.google.code("code-A", "rt-A", OP, CONFIG.scopes)
+    world.casa.redirect(state_hash(state), [["code", "code-A"]])
+    assert json.loads(server.google_calendar_auth_collect())["promoted"]
+    run(server.list_events)
+    world.attempt("rt-B")                                    # a second sign-in, which replaces the first
+    assert json.loads(server.google_calendar_auth_collect())["promoted"]
+    run(server.list_events)
+    world.attempt("rt-jo", account="jo@example.org")         # a sign-in with the wrong account
+    assert not json.loads(server.google_calendar_auth_collect())["promoted"]
+    assert json.loads(server.erase_google_calendar_data())["erasure"] == "complete"
+    assert json.loads(server.erase_google_calendar())["erasure"] == "complete"
 
-
-@pytest.mark.parametrize("claimed", [False, True], ids=["ready", "in-the-journal"])
-def test_a_link_from_before_an_erase_never_connects(world, revokes, claimed):
-    """The epoch, which stays: an old link is not exchanged after an erase."""
-    world.attempt("h1", token="rt-A"); _collect(world)
-    world.attempt("h-old", token="rt-OLD", claimed=claimed)
-    assert erasure.erase(world.store, keep_sign_in=False)["erasure"] == "complete"
-    out = _collect(world)
-    assert not out["promoted"] and OLD_SIGN_IN_TEXT in out["messages"]
-    assert "code-h-old" not in world.exchange.calls
-    assert world.store.load_active() is None and revokes == []
-
-
-def test_a_link_made_after_an_erase_connects(world, revokes):
-    """A guard: the erase does not stop a new sign-in."""
-    erasure.erase(world.store, keep_sign_in=False)
-    world.attempt("h-new", token="rt-NEW")
-    assert _collect(world)["promoted"] and revokes == []
+    held = world.held()
+    assert not any(token in held for token in ("rt-A", "rt-B", "rt-jo"))      # let go of: deleted here
+    assert all(world.google.works(token) for token in ("rt-A", "rt-B", "rt-jo"))   # and still valid at Google
+    assert no_network.revokes == [] and no_network.attempts == []

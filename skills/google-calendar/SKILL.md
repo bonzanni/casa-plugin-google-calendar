@@ -65,8 +65,9 @@ received" wording above. Its other results have `auth_url` `null` and are not li
   and nothing was changed — including by the update, if that is what prompted the call.
   Say that plainly, and do not offer a link — it is not a new connection, so
   **do not report it as a new authorization**, and do not call it a restored one either.
-- `status` of `reauthorization_needed` → the stored connection was found revoked, and the
-  link handed to casa reconnects Google Calendar; treat it as a real link, with the delivery
+- `status` of `reauthorization_needed` → the stored connection was found revoked, or it belongs
+  to a session configured for another address or OAuth client (the `instructions` say which), and
+  the link handed to casa reconnects Google Calendar; treat it as a real link, with the delivery
   wording above.
 - `status` of `permissions_update_needed` → The stored sign-in is kept, but the calendar tools will not
   work without the permissions listed in missing_permissions. The link handed to casa adds them,
@@ -87,8 +88,10 @@ received" wording above. Its other results have `auth_url` `null` and are not li
   `instructions` verbatim — they carry the reason — and say `setup_google_calendar` can be run
   again once it is resolved. Do not guess at the cause or attribute one of your own.
 
-A link answer that carries `replaces_account` is for a different Google account than the one
-connected now: tell the user that signing in replaces the current connection of that account.
+When the `instructions`, or a calendar tool's error, say a sign-in "was left as it is", the stored
+sign-in was made by a session configured for another address or OAuth client. Relay the sentence: it
+names the address or the setting, and says what to do (start a new session if the setting changed
+after this one started; otherwise sign in again, which replaces that sign-in).
 
 Reporting rules — the browser page is deliberately identical for success, denial and a
 replayed link, so **chat is the only place the user learns the real outcome**:

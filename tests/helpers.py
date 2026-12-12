@@ -25,8 +25,6 @@ import datetime
 import functools
 import json
 import os
-import re
-from unittest.mock import MagicMock
 
 import anyio
 
@@ -100,53 +98,7 @@ LATER = "2027-01-11T11:00:00+01:00"
 
 # ── The server's tests ─────────────────────────────────────────────────────
 
-GOOGLE_URL = "https://accounts.google.com/o?state=s"
-_REF_RE = re.compile(r"^casa-cap-[0-9a-f]{32}$")
-REDIRECT_URI = "https://casa.example.com/callback/plg-google-calendar--oauth"
-
 Call = collections.namedtuple("Call", "tool arguments confirm")
-
-
-class _Broker:
-    """Casa's deposit route as `server._deposit_link` reaches it: records
-    every deposit, answers with a reference of Casa's shape, or refuses with
-    `refuse`'s code exactly as `casa_broker.deposit_link` raises it."""
-
-    def __init__(self):
-        self.deposits = []
-        self.refuse = None
-
-    def __call__(self, slot, url, *, label, caption):
-        import casa_broker
-        if self.refuse is not None:
-            raise casa_broker.DepositFailed(self.refuse)
-        self.deposits.append((slot, url, label, caption))
-        return "casa-cap-%032x" % len(self.deposits)
-
-
-def _assert_handed_over(result):
-    """The link went to Casa intact; the result carries Casa's reference in
-    `auth_url` and not one byte of the URL."""
-    import server
-    broker = server._deposit_link
-    assert broker.deposits and broker.deposits[-1][:2] == ("auth_url", GOOGLE_URL)
-    assert _REF_RE.fullmatch(result["auth_url"])
-    assert "accounts.google.com" not in json.dumps(result)
-
-
-class _Refresh:
-    """Stands in for the token endpoint: counts calls and raises the queued
-    failures first."""
-
-    def __init__(self, *failures):
-        self.calls = 0
-        self.failures = list(failures)
-
-    def __call__(self, refresh_token, scopes=()):
-        self.calls += 1
-        if self.failures:
-            raise self.failures.pop(0)
-        return MagicMock(name="live-credentials")
 
 
 def served_schema(tool: str) -> dict:
@@ -202,7 +154,7 @@ def _when(value: str) -> dict:
 _EVENT_FIELDS = ("eventType", "visibility", "colorId", "guestPermissions", "workingLocationProperties")
 
 
-class FakeGoogle:
+class FakeGoogleMcp:
     """Google's Calendar MCP server as `server._google` reaches it. Answers
     with the recorded fixtures; an entry it made or changed is what get_event
     answers for that ID afterwards. It never asks for a confirmation."""
@@ -246,7 +198,7 @@ class FakeGoogle:
         return load("suggest_time_omitted")
 
     def _get_event(self, arguments):
-        from google_mcp import GoogleToolError
+        from casa_google_signin import GoogleToolError
         held = self._held.get(arguments["eventId"])
         if held is None:
             raise GoogleToolError(f"Event not found: {arguments['eventId']}")
