@@ -258,6 +258,30 @@ def test_leaving_service_drops_the_google_client_and_the_calendar_list(server_wo
     assert server._google is None and server._calendar_list is None
 
 
+def test_an_activation_that_fails_after_the_client_was_built_drops_the_client_and_the_calendar_list(
+        server_world):
+    """The library runs the server's `_on_leave` after a failed activation
+    too. Here the activation fails after the server's own hook built the
+    Google client and a calendar list was read with it: neither may outlive
+    the failure, or the next sign-in's first calls would be answered from
+    them."""
+    world = server_world.world
+    world.active("rt-1")
+
+    def built_then_failed():
+        server._on_activate()
+        server._calendar_list = (time.monotonic(), {"items": []}, {OP: "owner"})
+        raise KeyError("half-way")
+    server_world.restart(on_activate=built_then_failed)
+
+    with pytest.raises(NotConnected):
+        run(server.list_events)
+    assert server_world.mcp_builds == 1 and server_world.left == 1
+    assert server._google is None and server._calendar_list is None
+    assert not server_world.auth.in_service and server_world.mcp.calls == []
+    assert world.raw("active")["refresh_token"] == "rt-1"               # the sign-in itself is kept
+
+
 def test_after_an_erase_and_a_new_sign_in_the_calendars_are_read_again(server_world):
     server_world.warm()
     run(server.list_events)

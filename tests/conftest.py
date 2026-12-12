@@ -62,12 +62,13 @@ class ServerWorld:
         self.mcp_builds += 1
         return self.mcp
 
-    def restart(self, address: str | None = None, client: str | None = None) -> None:
+    def restart(self, address: str | None = None, client: str | None = None, on_activate=None) -> None:
         """The server starts again on the same data directory, with
-        `address` or `client` configured when given."""
+        `address` or `client` configured when given, and `on_activate` in
+        place of the server's own hook when given."""
         self._serve(self.world.configure(
             address or self.server._signin.account, client or self.auth.client_id,
-            on_activate=self.server._on_activate, on_leave=self.server._on_leave))
+            on_activate=on_activate or self.server._on_activate, on_leave=self.server._on_leave))
 
     def other_process(self, address: str | None = None, client: str | None = None):
         """Another server process on the same data directory: another Casa
