@@ -15,11 +15,13 @@ import subprocess
 import sys
 import time
 
+import anyio
 import pytest
+from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
 import server
-from casa_google_signin import NotConnected, SignIn
+from casa_google_signin import NotConnected, SignIn, casa_broker
 from casa_google_signin.locks import collect_lock
 from casa_google_signin.records import Owner
 from casa_google_signin.testing.fake_casa import state_hash
@@ -174,6 +176,37 @@ def test_another_sessions_sign_in_is_named_in_the_librarys_words_by_the_gate_and
     assert result["instructions"] == f"{said} {T.link_instructions}"
     assert world.google.refreshes == []                     # never asked about: it is not this session's
     assert world.raw("active")["refresh_token"] == "rt-theirs"
+
+
+# ── The served call's id reaches the library ─────────────────────────────────
+
+def test_the_link_is_handed_to_casa_under_the_id_of_the_setup_call_being_served(server_world, monkeypatch):
+    """Casa puts the link under the tool call that asked for it. The library
+    names that call in what it hands to Casa (`casa_broker.call_id()`), and
+    it knows the call only while the tool runs inside the library's
+    `casa_broker.serving`. So the setup tool is called here as Claude Code
+    calls it, through the server and with the call's id in the request, and
+    the id is read at the moment the link is handed over."""
+    seen = []
+    hand_over = casa_broker.deposit_link           # the world's stand-in for Casa's broker
+
+    def deposit(*args, **kwargs):
+        seen.append(casa_broker.call_id())
+        return hand_over(*args, **kwargs)
+
+    monkeypatch.setattr(casa_broker, "deposit_link", deposit)
+
+    async def call():
+        async with Client(server.mcp, mode="legacy") as client:
+            return await client.call_tool("setup_google_calendar", {},
+                                          meta={"claudecode/toolUseId": "toolu_test"})
+
+    result = anyio.run(call)
+    assert not result.is_error, result.content
+    [content] = result.content
+    assert json.loads(content.text)["auth_url"] == "casa-cap-%032x" % 1
+    assert seen == ["toolu_test"]
+    assert casa_broker.call_id() is None           # and no call is being served once it has returned
 
 
 # ── The gate in front of every Calendar tool ─────────────────────────────────
