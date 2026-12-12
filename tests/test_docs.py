@@ -40,7 +40,7 @@ def test_readme_lists_every_served_tool():
 def test_every_snake_case_word_is_a_known_name():           # prose, inline code and fenced blocks alike
     tools = _registered_tool_names()
     known = (tools | {p for t in tools for p in _served_schema(t).get("properties", {})} | RESULT_KEYS | SETUP_WORDS
-             | set(casa_callback._REASONS.split(", ")) | OTHER_WORDS | VENDORED)
+             | set(casa_callback.REASONS.split(", ")) | OTHER_WORDS | VENDORED)
     for name, text in (("README.md", README), ("SKILL.md", SKILL)):
         unknown = set(SNAKE.findall(text)) - known
         assert not unknown, (name, unknown)

@@ -66,7 +66,7 @@ class ServerWorld:
         """The server starts again on the same data directory, with
         `address` or `client` configured when given."""
         self._serve(self.world.configure(
-            address or self.auth.subject_email, client or self.auth.client_id,
+            address or self.server._signin.account, client or self.auth.client_id,
             on_activate=self.server._on_activate, on_leave=self.server._on_leave))
 
     def other_process(self, address: str | None = None, client: str | None = None):
@@ -75,7 +75,7 @@ class ServerWorld:
         otherwise. From here on `world.connect`, `world.active`,
         `world.stage` and `world.attempt` are its doing. Returns its
         session, for `world.erase(auth=...)`."""
-        return self.world.configure(address or self.auth.subject_email,
+        return self.world.configure(address or self.server._signin.account,
                                     client or self.auth.client_id)
 
     @property

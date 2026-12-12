@@ -12,8 +12,7 @@ import pytest
 import server
 from casa_google_signin import NotConnected, SignInUnreadable
 from casa_google_signin import service as signin_service
-from casa_google_signin.locks import collect_lock
-from casa_google_signin.records import Owner
+from casa_google_signin.testing import Owner, collect_lock
 from helpers import OP, run
 from signin_config import CONFIG
 from test_server import CALENDAR_CALLS
@@ -329,8 +328,9 @@ def test_a_connected_notice_is_relayed_while_its_sign_in_is_the_stored_one(serve
 def test_a_sign_in_whose_runtime_cannot_be_built_is_not_left_in_memory(server_world, world, monkeypatch):
     """The Google client cannot be built when the stored sign-in comes into
     service. 0.1.1 answered the same, but kept the grant in memory as the
-    one in use. Now the process is out of service with no grant, says so,
-    and serves again once the client can be built."""
+    one in use. Now the process is out of service with no grant, the
+    server's own hook to leave service has run, it says so, and it serves
+    again once the client can be built."""
     world.active("rt-1")
 
     def broken(**kwargs):
@@ -342,10 +342,12 @@ def test_a_sign_in_whose_runtime_cannot_be_built_is_not_left_in_memory(server_wo
     assert str(refused.value) == T.require_kept.format(account=OP)
     auth = server_world.auth
     assert not auth.in_service and auth.active_refresh_token is None and auth.credentials is None
-    assert server._google is None
+    assert server._google is None and server._calendar_list is None
+    assert server_world.left == 1                   # the failed activation was followed by the server's _on_leave
     result = _setup()
     assert result == {"auth_url": None, "status": "unavailable", "account": OP,
-                      "instructions": T.setup_not_in_service.format(account=OP, detail="runtime not built")}
+                      "instructions": T.setup_not_in_service.format(
+                          account=OP, detail="the on_activate hook raised RuntimeError")}
     assert not auth.in_service and auth.active_refresh_token is None and _nothing_made(world)
     assert world.raw("active")["refresh_token"] == "rt-1"               # the sign-in itself is kept
 

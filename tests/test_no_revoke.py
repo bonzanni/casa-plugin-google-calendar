@@ -15,9 +15,7 @@ import re
 from pathlib import Path
 
 import server
-from casa_google_signin.testing.fake_casa import state_hash
-from helpers import OP, run
-from signin_config import CONFIG
+from helpers import run
 
 SERVER = Path(__file__).resolve().parent.parent / "server"
 # A revoke URL or path, not the word: prose that says a token is never
@@ -51,9 +49,7 @@ def test_the_pattern_matches_a_revoke_url_and_not_the_word():
 def test_no_tool_asks_google_to_revoke_from_the_first_setup_to_the_full_erase(server_world, no_network):
     world = server_world.world
     json.loads(server.setup_google_calendar())               # a link, used: the first sign-in
-    state, _meta = world.casa.mints[-1]
-    world.google.code("code-A", "rt-A", OP, CONFIG.scopes)
-    world.casa.redirect(state_hash(state), [["code", "code-A"]])
+    world.user_signs_in("rt-A")
     assert json.loads(server.google_calendar_auth_collect())["promoted"]
     run(server.list_events)
     world.attempt("rt-B")                                    # a second sign-in, which replaces the first

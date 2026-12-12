@@ -112,7 +112,7 @@ def test_manifest_result_contract_entries_are_safe_except_setup():
         "delivers": {"auth_url": "operator_link"}}
     # The slot the sign-in library hands the link to Casa in, and the key of
     # the setup tool's answer that carries Casa's reference to it.
-    from casa_google_signin.service import AUTH_SLOT
+    from casa_google_signin.testing import AUTH_SLOT
     assert AUTH_SLOT == "auth_url"
     assert all(entry == {"result": "safe"} for name, entry in tools.items()
                if name != "setup_google_calendar")

@@ -12,7 +12,7 @@ from pydantic.fields import FieldInfo
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from casa_google_signin import GoogleMcp, GoogleWriteUnconfirmed, SignIn, casa_broker
+from casa_google_signin import GoogleMcp, GoogleWriteUnconfirmed, SignIn
 from entries import Calendar, Entry, address, own_addresses
 from google_args import ARGUMENTS as GOOGLE_ARGUMENTS
 from google_shape import (BLOCK_TYPES, CONTENT_ORIGIN, NOTIFY_ALL, NOTIFY_NONE,
@@ -47,7 +47,8 @@ def _tool(fn):
 
     The SDK hands the call's Context to a parameter annotated Context, here
     `ctx` (added to the served signature, never shown in the tool's schema);
-    casa_broker reads the call's id from it while `fn` runs.
+    `SignIn.serving` names that call while `fn` runs, so a sign-in link is
+    handed to Casa under the call that asked for it.
 
     Output stays unstructured, the text-only result Casa reads.
 
@@ -56,7 +57,7 @@ def _tool(fn):
     """
     @functools.wraps(fn)
     async def call(ctx: Context, **kwargs):
-        with casa_broker.serving(ctx):
+        with _signin.serving(ctx):
             try:
                 result = fn(**kwargs)
                 if inspect.isawaitable(result):
@@ -125,12 +126,14 @@ _google: GoogleMcp | None = None
 
 def _on_activate() -> None:
     """Build what this server derives from the sign-in. The library runs this
-    inside every activation, with the grant in place; if it raises, the
-    process is not in service and nothing is reported as connected.
+    inside every activation, with the grant in place, possibly under the
+    sign-in lock; if it raises, the process is not in service, nothing is
+    reported as connected, and `_on_leave` drops whatever was built.
 
     The Google client holds no grant: it asks the library for the one in
     service at every call. So it is built once and kept when a newer sign-in
-    of the same session takes over in place.
+    of the same session takes over in place. Building it calls nobody and
+    waits for nothing.
     """
     global _google
     if _google is None:
@@ -140,8 +143,9 @@ def _on_activate() -> None:
 def _on_leave() -> None:
     """Drop what `_on_activate` built. The library runs this each time the
     process stops serving: the sign-in was erased, replaced by another
-    session's, or is gone. The calendar list and the roles read with that
-    sign-in go with the client."""
+    session's, or is gone, and after a failed activation. The calendar list
+    and the roles read with that sign-in go with the client. It only forgets
+    them, so it waits for nothing."""
     global _google, _calendar_list
     _google = None
     _calendar_list = None
@@ -197,14 +201,14 @@ async def _calendar(calendar_id: str) -> Calendar:
     role on it. A listed calendar's role is read once per calendar list from
     a list_events answer's accessRole (Google's defaults bound that read to
     the next seven days, pageSize to one event); any other ID is read-only."""
-    listed = calendars(await _calendars(), _signin.auth.subject_email)
+    listed = calendars(await _calendars(), _signin.account)
     if calendar_id and calendar_id != "primary":
         found = next((c for c in listed if c.id.lower() == calendar_id.lower()), None)   # addresses ignore case
         if found is None:
             return Calendar(id=calendar_id, name=calendar_id, primary=False, role="reader")
     else:
         found = next((c for c in listed if c.primary), None) or Calendar(
-            id=_signin.auth.subject_email, name=_signin.auth.subject_email, primary=True, role=None)
+            id=_signin.account, name=_signin.account, primary=True, role=None)
     roles = _calendar_list[2]
     if found.id not in roles:
         roles[found.id] = access_role(await _google.call(
@@ -217,7 +221,7 @@ async def _read(calendar_id: str, event_id: str) -> tuple[Entry, Calendar, dict]
     calendar = await _calendar(calendar_id)
     answer = await _google.call("get_event", {"calendarId": calendar.id, "eventId": event_id}, confirm="once")
     event = events_in(answer)[0]
-    return entry(event, calendar, _signin.auth.subject_email), calendar, event
+    return entry(event, calendar, _signin.account), calendar, event
 
 
 @_tool
@@ -251,7 +255,7 @@ async def list_events(calendarId: str = "", endTime: str = "", eventType: list[s
     _signin.require()
     calendar = await _calendar(calendarId)
     result = await _google.call("list_events", {**arguments, "calendarId": calendar.id}, confirm="once")
-    return _ok({**annotate(result, calendar, _signin.auth.subject_email), "content_origin": CONTENT_ORIGIN})
+    return _ok({**annotate(result, calendar, _signin.account), "content_origin": CONTENT_ORIGIN})
 
 
 @_tool
@@ -266,7 +270,7 @@ async def search_events(query: str, pageSize: int | None = None, pageToken: str 
     _signin.require()
     calendar = await _calendar("")
     result = await _google.call("search_events", arguments, confirm="once")
-    return _ok({**annotate(result, calendar, _signin.auth.subject_email), "content_origin": CONTENT_ORIGIN})
+    return _ok({**annotate(result, calendar, _signin.account), "content_origin": CONTENT_ORIGIN})
 
 
 @_tool
@@ -279,7 +283,7 @@ async def get_event(eventId: str, calendarId: str = "") -> str:
     _signin.require()
     calendar = await _calendar(calendarId)
     result = await _google.call("get_event", {**arguments, "calendarId": calendar.id}, confirm="once")
-    return _ok({**annotate(result, calendar, _signin.auth.subject_email), "content_origin": CONTENT_ORIGIN})
+    return _ok({**annotate(result, calendar, _signin.account), "content_origin": CONTENT_ORIGIN})
 
 
 @_tool
@@ -316,7 +320,7 @@ async def _written(tool: str, arguments: dict, *, calendar: Calendar, before: di
     answered once. `before` is the event object read before (None on a
     create); the entry after is taken from Google's answer, not read again.
     `told` says who hears of it; the caller decides it."""
-    operator = _signin.auth.subject_email
+    operator = _signin.account
     shown_before = annotate_event(before, calendar, operator) if before is not None else None
     unconfirmed = _entry_result("unconfirmed", before=shown_before, message=(
         "Google may have made the change, but its answer could not be read; read the entry before trying again."))
@@ -336,7 +340,7 @@ async def _written(tool: str, arguments: dict, *, calendar: Calendar, before: di
 
 def _changed_result(exc: Changed, event: dict, calendar: Calendar) -> str:
     """The entry is not what was read: nothing written, the entry as it is now."""
-    return _entry_result("changed", before=annotate_event(event, calendar, _signin.auth.subject_email),
+    return _entry_result("changed", before=annotate_event(event, calendar, _signin.account),
                          message=str(exc) + " Ask again with what it is now; the user gets a new card.")
 
 
@@ -552,7 +556,7 @@ async def send_invitation(
      'link to it. action: write exactly "Send invitation". Protected: the user approves each call with a tap.')
     extra = _extra(locals())
     _signin.require()
-    operator = _signin.auth.subject_email
+    operator = _signin.account
     calendar = await _calendar(calendarId)
     own_calendar(calendar)
     invited = [address(g) for g in guests]
@@ -608,7 +612,7 @@ async def change_meeting(
     if not changes and not add_guests and not drop_guests and not extra:
         raise Refusal("Nothing to change: give a change_ value, a guest to add or drop, or a with_ option.")
     _signin.require()
-    operator = _signin.auth.subject_email
+    operator = _signin.account
     now, calendar, event = await _read(calendarId, eventId)
     own_calendar(calendar)
     operator_organises(now)
@@ -649,7 +653,7 @@ async def cancel_meeting(
      'changed separately and their guests", with the series\' own ID, for every date of a series. Protected: '
      "the user approves each call with a tap.")
     _signin.require()
-    operator = _signin.auth.subject_email
+    operator = _signin.account
     now, calendar, event = await _read(calendarId, eventId)
     own_calendar(calendar)
     operator_organises(now)

@@ -21,10 +21,8 @@ from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
 import server
-from casa_google_signin import NotConnected, SignIn, casa_broker
-from casa_google_signin.locks import collect_lock
-from casa_google_signin.records import Owner
-from casa_google_signin.testing.fake_casa import state_hash
+from casa_google_signin import NotConnected, SignIn
+from casa_google_signin.testing import Owner, collect_lock
 from helpers import IDS, LATER, OP, READ_CALLS, START, STARTS, TITLES, run
 from signin_config import CONFIG
 
@@ -54,14 +52,6 @@ def _served() -> set[str]:
     return {tool.name for tool in run(server.mcp.list_tools)}
 
 
-def _the_user_signs_in(world, token: str) -> None:
-    """The user opens the newest link handed to Casa and grants access:
-    Google gives Casa's callback a code for `token`."""
-    state, _meta = world.casa.mints[-1]
-    world.google.code(f"code-{token}", token, OP, CONFIG.scopes)
-    world.casa.redirect(state_hash(state), [["code", f"code-{token}"]])
-
-
 # ── One SignIn, built from the plugin's configuration ────────────────────────
 
 def test_the_server_holds_one_sign_in_wired_to_its_two_hooks():
@@ -69,7 +59,7 @@ def test_the_server_holds_one_sign_in_wired_to_its_two_hooks():
     assert isinstance(signin, SignIn) and signin.config is CONFIG
     assert signin.auth.on_activate is server._on_activate
     assert signin.service.on_leave is server._on_leave
-    assert str(signin.store.dir) == server.PLUGIN_DATA
+    assert signin.data_dir == server.PLUGIN_DATA and signin.plugin_root == server.PLUGIN_ROOT
 
 
 # The server module, imported by a new process, says where its own sign-in
@@ -180,21 +170,15 @@ def test_another_sessions_sign_in_is_named_in_the_librarys_words_by_the_gate_and
 
 # ── The served call's id reaches the library ─────────────────────────────────
 
-def test_the_link_is_handed_to_casa_under_the_id_of_the_setup_call_being_served(server_world, monkeypatch):
+def test_the_link_is_handed_to_casa_under_the_id_of_the_setup_call_being_served(server_world):
     """Casa puts the link under the tool call that asked for it. The library
-    names that call in what it hands to Casa (`casa_broker.call_id()`), and
-    it knows the call only while the tool runs inside the library's
-    `casa_broker.serving`. So the setup tool is called here as Claude Code
-    calls it, through the server and with the call's id in the request, and
-    the id is read at the moment the link is handed over."""
-    seen = []
-    hand_over = casa_broker.deposit_link           # the world's stand-in for Casa's broker
-
-    def deposit(*args, **kwargs):
-        seen.append(casa_broker.call_id())
-        return hand_over(*args, **kwargs)
-
-    monkeypatch.setattr(casa_broker, "deposit_link", deposit)
+    names that call in what it hands to Casa, and it knows the call only
+    while the tool runs inside `SignIn.serving`, which the server's tool
+    wrapper enters. So the setup tool is called here as Claude Code calls
+    it, through the server and with the call's id in the request, and the
+    stand-in for Casa's broker records the id at the moment the link is
+    handed over."""
+    broker = server_world.world.casa.broker
 
     async def call():
         async with Client(server.mcp, mode="legacy") as client:
@@ -205,8 +189,9 @@ def test_the_link_is_handed_to_casa_under_the_id_of_the_setup_call_being_served(
     assert not result.is_error, result.content
     [content] = result.content
     assert json.loads(content.text)["auth_url"] == "casa-cap-%032x" % 1
-    assert seen == ["toolu_test"]
-    assert casa_broker.call_id() is None           # and no call is being served once it has returned
+    assert broker.call_ids == ["toolu_test"]
+    server.setup_google_calendar()                 # called outside a served call: no call is named
+    assert len(broker.deposits) == 2 and broker.call_ids[-1] is None
 
 
 # ── The gate in front of every Calendar tool ─────────────────────────────────
@@ -298,7 +283,7 @@ def test_a_sign_in_from_setup_to_erase(server_world):
     assert link == {"auth_url": "casa-cap-%032x" % 1, "redirect_uri": world.casa.redirect_uri,
                     "instructions": T.link_instructions}
 
-    _the_user_signs_in(world, "rt-new")
+    world.user_signs_in("rt-new")
     collected = json.loads(server.google_calendar_auth_collect())
     assert collected == {"status": "ok", "messages": [T.connected.format(account=OP)], "promoted": True}
     assert server._google is server_world.mcp
