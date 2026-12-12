@@ -4,9 +4,10 @@ import json
 import pytest
 
 import server
-from google_mcp import ConfirmationRequired, GoogleWriteUnconfirmed
+from casa_google_signin import ConfirmationRequired, GoogleWriteUnconfirmed
 from google_shape import NOTIFY_NONE, annotate_event, create_arguments, delete_arguments, events_in, update_arguments
 from helpers import CAL, EVENTS, IDS, LATER, OP, START, Call, run
+from signin_config import CONFIG
 
 UPDATE = dict(calendar_id=CAL.id, event_id=IDS["timed"], changes={"title": "Dentist"}, extra={}, notify=NOTIFY_NONE)
 WRITE = dict(tool="update_event", arguments=update_arguments(**UPDATE), calendar=CAL, before=EVENTS["timed"],
@@ -14,13 +15,13 @@ WRITE = dict(tool="update_event", arguments=update_arguments(**UPDATE), calendar
 UNCONFIRMED = "Google may have made the change, but its answer could not be read; read the entry before trying again."
 
 
-def test_written_calls_google_once_answering_its_prompt_once(fake):   # Google asks on every write; FakeGoogle never asks
+def test_written_calls_google_once_answering_its_prompt_once(fake):   # Google asks on every write; FakeGoogleMcp never asks
     run(server._written, **WRITE)
     assert fake.calls == [Call("update_event", update_arguments(**UPDATE), "once")]
 
 
 def test_written_lets_a_confirmation_prompt_through(fake):
-    fake.fail_next(ConfirmationRequired("update_event", {}, []))
+    fake.fail_next(ConfirmationRequired("update_event", {}, [], CONFIG.texts.confirmation))
     with pytest.raises(ConfirmationRequired):
         run(server._written, **WRITE)
 

@@ -1,350 +1,109 @@
-import contextlib
-import json
-import secrets
+"""Path setup, and the world the server's tests run in.
+
+The sign-in fixtures are the shared library's (`casa_google_signin.testing`):
+`no_network`, which runs under every test of this directory (no connection
+leaves the machine, and a request to a revoke endpoint fails the test), and
+`make_signin_world`, the real sign-in code on a temporary data directory
+with stand-ins for Google's account side and for Casa. The library's own
+tests are carried in `tests/signin/` and run with the plugin's.
+"""
 import os
 import sys
-import time
-import urllib.parse
-import urllib.request
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
 _SERVER = os.path.join(os.path.dirname(__file__), "..", "server")
-# `server/` for the plugin's own modules; `server/vendor/` for its vendored
-# dependencies (google-auth, googleapiclient, mcp). Without vendor the suite
-# only imports when PYTHONPATH happens to be set externally.
+# `server/` for the plugin's own modules and the sign-in library it carries;
+# `server/vendor/` for its vendored dependencies (google-auth, mcp). Without
+# vendor the suite only imports when PYTHONPATH happens to be set externally.
 sys.path.insert(0, _SERVER)
 sys.path.insert(1, os.path.join(_SERVER, "vendor"))
 
 import helpers  # noqa: E402  (needs the two paths above)
+from casa_google_signin.testing.fixtures import *  # noqa: E402,F401,F403
 
 
-@pytest.fixture(autouse=True)
-def revokes(monkeypatch):
-    """No test reaches Google, and nothing asks Google to revoke a token (#3).
+class ServerWorld:
+    """The server module as one process of the library's sign-in world.
 
-    `urllib.request.urlopen` is replaced for every test. A request to any
-    revoke endpoint is recorded here, answered 200 and never sent; any other
-    request raises. Either fails the test at teardown, also when the code
-    under test caught the error; a test that needs the revoke list asserts on
-    it itself. A test that patches urlopen for its own call replaces this."""
-    seen, other = [], []
+    `world` is that world: `world.google` is Google's account side (which
+    sign-ins work, and whose they are), `world.casa` is Casa (the callback
+    spool and the broker that takes a link), `world.dir` the data directory,
+    and `world.interleave(point, run)` states the order of two processes'
+    steps. `mcp` is Google's Calendar MCP server as the server's tools reach
+    it.
 
-    class _Ok:
-        status = 200
+    The server holds the world's first session, started with the server's
+    own hooks, so a test that calls `server.<tool>` runs the real sign-in
+    code under the real wrappers. `auth` is that session. Any other session
+    of the world (`other_process`) is another server process on the same
+    data directory.
+    """
 
-        def __enter__(self):
-            return self
+    def __init__(self, world, server, monkeypatch):
+        self.world = world
+        self.server = server
+        self.mcp = helpers.FakeGoogleMcp()
+        self.mcp_builds = 0            # how often the server built its Google client
+        self._monkeypatch = monkeypatch
+        self._serve(world.auth)
 
-        def __exit__(self, *a):
-            return False
+    def _serve(self, auth) -> None:
+        """A server process starts as the session `auth`: nothing in
+        service, nothing built."""
+        signin = self.world.signin(auth)
+        self._monkeypatch.setattr(signin, "google_mcp", self._build)
+        self._monkeypatch.setattr(self.server, "_signin", signin)
+        self._monkeypatch.setattr(self.server, "_google", None)
+        self._monkeypatch.setattr(self.server, "_calendar_list", None)
+        self.auth = auth
 
-        def read(self):
-            return b""
+    def _build(self, **kwargs):
+        self.mcp_builds += 1
+        return self.mcp
 
-    def urlopen(req, *args, **kwargs):
-        url = str(getattr(req, "full_url", req))
-        if urllib.parse.urlsplit(url).path.rstrip("/").endswith("/revoke"):
-            seen.append(url)
-            return _Ok()
-        other.append(url)
-        raise AssertionError(f"a test reached the network: {url}")
+    def restart(self, address: str | None = None, client: str | None = None, on_activate=None) -> None:
+        """The server starts again on the same data directory, with
+        `address` or `client` configured when given, and `on_activate` in
+        place of the server's own hook when given."""
+        self._serve(self.world.configure(
+            address or self.server._signin.account, client or self.auth.client_id,
+            on_activate=on_activate or self.server._on_activate, on_leave=self.server._on_leave))
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    yield seen
-    assert seen == [], f"asked Google to revoke a token {len(seen)} time(s)"
-    assert other == [], f"reached the network: {other}"
+    def other_process(self, address: str | None = None, client: str | None = None):
+        """Another server process on the same data directory: another Casa
+        session's, with the same settings unless `address` or `client` say
+        otherwise. From here on `world.connect`, `world.active`,
+        `world.stage` and `world.attempt` are its doing. Returns its
+        session, for `world.erase(auth=...)`."""
+        return self.world.configure(address or self.server._signin.account,
+                                    client or self.auth.client_id)
 
+    @property
+    def left(self) -> int:
+        """How often the server's own session was taken out of service."""
+        return sum(1 for auth in self.world.leaves if auth is self.auth)
 
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    """The sign-in world: a real CalendarAuth and TokenStore on a temporary
-    data directory, the real CasaCallback over a temporary spool, and stand-ins
-    for the two things Google does (name a token's account, exchange a code)."""
-    import auth
-    import auth_flow
-    import casa_callback
-    import token_store
-    from test_casa_callback import good_payload, install_stub_protocol, write_attempt, write_index
-
-    OP = "operator@example.com"
-    FULL = tuple(auth.SCOPES)
-    EFFECTIVE = "plg-google-calendar--oauth"
-    CURRENT = object()
-
-    class _Google:
-        """Google's tokens: which work, and whose they are."""
-
-        def __init__(self):
-            self._account = {}
-            self.identity_calls = []
-            self.retryable = False            # False, True for every token, or a set of tokens
-            self.withholds_account = False
-            self.other_clients = set()        # tokens another OAuth client was issued: invalid_grant here, live at Google
-
-        def issue(self, token, account):
-            self._account[token] = account
-
-        def works(self, token) -> bool:
-            return token in self._account
-
-        def refresh_and_verify(self, token):
-            self.identity_calls.append(token)
-            if not self.works(token) or token in self.other_clients:
-                raise auth.RefreshTerminal("invalid_grant")
-            if self.retryable is True or (self.retryable and token in self.retryable):
-                raise auth.RefreshRetryable("unavailable")
-            if self.withholds_account:
-                return ""
-            return self._account[token]
-
-        def _refresh(self, token, scopes):
-            if not self.works(token) or token in self.other_clients:
-                raise auth.RefreshTerminal("invalid_grant")
-            return MagicMock(token="at", valid=True)
-
-    class _Exchange:
-        """Google's token endpoint: each code is answered once."""
-
-        def __init__(self, google):
-            self._google = google
-            self._grants = {}
-            self._answered = set()
-            self.calls = []
-
-        def grant(self, code, token, account, scopes):
-            self._grants[code] = (token, account, scopes)
-
-        def __call__(self, code, redirect_uri):
-            self.calls.append(code)
-            if code in self._answered or code not in self._grants:
-                raise auth.ExchangeTerminal("invalid_grant")
-            self._answered.add(code)
-            token, account, scopes = self._grants[code]
-            self._google.issue(token, account)
-            return {"refresh_token": token, "access_token": "at", "scope": " ".join(scopes)}
-
-    calls = []
-
-    class _Callback(casa_callback.CasaCallback):
-        """The real client. The two properties read the recorder below it, not
-        the spool: an ack of a flow with no attempt file leaves no file, and a
-        listing loses the order."""
-
-        @property
-        def acked(self):
-            return [call[2] for call in calls if call[0] == "ack"]
-
-        @property
-        def minted(self):
-            return [call[3] for call in calls if call[0] == "mint"]
-
-    class _World:
-        def __init__(self):
-            self.google = _Google()
-            self.exchange = _Exchange(self.google)
-            self.spool = tmp_path / "spool" / "gmail"       # `gmail` is good_payload's spool directory
-            self._minted_ts = 0.0
-            (tmp_path / "plugin").mkdir()
-            write_index(tmp_path / "spool", tmp_path / "plugin", good_payload(EFFECTIVE))
-            install_stub_protocol(monkeypatch, tmp_path, calls)
-            monkeypatch.setattr(sys.modules["callback_spool"], "ack", self._ack)
-            self.cb = _Callback(str(tmp_path / "plugin"), spool_root=str(tmp_path / "spool"))
-            for name, value in {"GOOGLE_CALENDAR_CLIENT_ID": "client-id",
-                                "GOOGLE_CALENDAR_CLIENT_SECRET": "client-secret"}.items():
-                monkeypatch.setenv(name, value)
-            self.configure(OP)
-
-        @staticmethod
-        def _ack(d, h):
-            """Casa's own file operation (callback_spool.py:821-865, without
-            the fsync): a missing file is "already settled"."""
-            calls.append(("ack", str(d), h))
-            attempts = Path(d) / "attempts"
-            try:
-                os.rename(attempts / f"{h}.json", attempts / f".ack-{h}")
-            except FileNotFoundError:
-                pass
-            return True
-
-        @property
-        def store(self):
-            return self.auth.store
-
-        def configure(self, address):
-            """A restart with `address` configured: a fresh CalendarAuth on the
-            same directory."""
-            monkeypatch.setenv("GOOGLE_CALENDAR_USER_EMAIL", address)
-            fresh = auth.CalendarAuth(str(tmp_path / "data"))
-            fresh.refresh_and_verify = self.google.refresh_and_verify
-            fresh._refresh = self.google._refresh
-            fresh.exchange_code = self.exchange
-            fresh.read_env()
-            self.auth = fresh
-
-        def attempt(self, h, *, epoch=CURRENT, token=None, account=OP, scopes=FULL,
-                    awaiting=False, claimed=False, query=None, owner=None) -> dict:
-            """Write the attempt as Casa's attempts pass would and, unless
-            `awaiting`, its result as Casa's callback handler does
-            (callback_http.py:600-607). The code `code-<h>` yields `token` for
-            `account`. `owner` is the session the link was minted by, as
-            start() writes it ({"address", "client"}, either part optional);
-            None writes none, as a link from 0.1.0."""
-            if epoch is CURRENT:
-                epoch = self.store.epoch()
-            self._minted_ts = minted_ts = max(self._minted_ts + 1.0, time.time())
-            write_attempt(
-                self.spool, h, minted_ts=minted_ts,
-                status="awaiting_redirect" if awaiting else "result_ready", claimed=False,
-                meta=None if epoch is None else {"kind": "google-calendar-oauth", "v": 1, "epoch": epoch,
-                                                 **({"owner": owner} if owner else {})})
-            if not awaiting:
-                query = [["code", f"code-{h}"]] if query is None else query
-                results = self.spool / "results"
-                results.mkdir(parents=True, exist_ok=True)
-                (results / f"{h}.json").write_text(json.dumps({
-                    "v": 1, "plugin": "gmail", "effective": EFFECTIVE, "received_at": minted_ts + 1,
-                    "raw_query": urllib.parse.urlencode([tuple(pair) for pair in query]), "query": query}))
-                self.exchange.grant(f"code-{h}", token or f"rt-{h}", account, scopes)
-            if claimed:
-                self.cb.collect(h)
-                self.claim(h)
-            return json.loads((self.spool / "attempts" / f"{h}.json").read_text())
-
-        def claim(self, h) -> dict:
-            """Casa reconciling a pickup by a collector that stopped before its
-            ack (`_raise_claimed`, callback_spool.py:2365-2400). It never moves
-            the result itself: the collector must have."""
-            results = self.spool / "results"
-            assert (results / f".collect-{h}-deadbeef").exists() and not (results / f"{h}.json").exists()
-            path = self.spool / "attempts" / f"{h}.json"
-            rec = dict(json.loads(path.read_text()), claimed=True)
-            path.write_text(json.dumps(rec))
-            return rec
-
-        def connect(self, token, account=OP) -> dict:
-            self.attempt(f"h-{token}", token=token, account=account)
-            return auth_flow.collect_pass(self.auth, self.cb)
-
-        def stage(self, token="rt-staged", account=OP, scopes=FULL, age=0.0):
-            self.google.issue(token, account)
-            self.store.stage(token, "flow-1", time.time(), scopes)
-            path = self.store.dir / token_store.STAGED_NAME
-            path.write_text(json.dumps(dict(json.loads(path.read_text()), staged_ts=time.time() - age)))
-
-        @contextlib.contextmanager
-        def unreadable(self, slot):
-            """While open, reading that file fails as a file the process may
-            not read does; the file is untouched."""
-            name = {"active": token_store.ACTIVE_NAME, "staged": token_store.STAGED_NAME}[slot]
-            real_text, real_bytes = Path.read_text, Path.read_bytes
-
-            def read_text(path, *args, **kwargs):
-                if path.name == name:
-                    raise PermissionError(13, "Permission denied")
-                return real_text(path, *args, **kwargs)
-
-            def read_bytes(path, *args, **kwargs):
-                if path.name == name:
-                    raise PermissionError(13, "Permission denied")
-                return real_bytes(path, *args, **kwargs)
-
-            with monkeypatch.context() as patch:
-                patch.setattr(Path, "read_text", read_text)
-                patch.setattr(Path, "read_bytes", read_bytes)
-                yield
-
-    return _World()
+    def warm(self, token: str = "rt-1") -> None:
+        """In service on a stored sign-in of the server's own session, as
+        after a first call."""
+        self.world.active(token)
+        self.server._signin.require()
+        assert self.server._google is self.mcp and self.auth.active_refresh_token == token
 
 
 @pytest.fixture
-def server_world(tmp_path, monkeypatch):
-    """A fresh server module state over a real CalendarAuth and TokenStore in
-    `tmp_path`: Google's token endpoint and identity answer as stubs, Google's
-    Calendar MCP server is one FakeGoogle, Casa's spool and broker are stand-ins."""
-    import auth
-    import auth_flow
+def server_world(make_signin_world, monkeypatch):
+    """The server module over the library's sign-in world, for this
+    plugin's configuration (see `ServerWorld`)."""
     import server
-    from token_store import Credential
-
-    env = {"GOOGLE_CALENDAR_CLIENT_ID": "client-id", "GOOGLE_CALENDAR_CLIENT_SECRET": "client-secret",
-           "GOOGLE_CALENDAR_USER_EMAIL": helpers.OP}
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-
-    class World:
-        def __init__(self):
-            self.server, self.dir = server, tmp_path
-            self.refresh = helpers._Refresh()
-            self.google = helpers.FakeGoogle()
-            self.google_builds = 0
-            self.mints = []
-            self.broker = helpers._Broker()
-            self._generation = 0.0
-            self.auth = self._auth()
-            monkeypatch.setattr(server, "_auth", self.auth)
-            monkeypatch.setattr(server, "PLUGIN_DATA", str(tmp_path))
-            monkeypatch.setattr(server, "_authenticated", False)
-            monkeypatch.setattr(server, "_google", None)
-            monkeypatch.setattr(server, "_calendar_list", None)
-            monkeypatch.setattr(server, "GoogleMcp", self._build_google)
-            self.cb = MagicMock()
-            self.cb.attempts.return_value = []
-            self.cb.resolve.return_value.redirect_uri = helpers.REDIRECT_URI
-            monkeypatch.setattr(server, "_cb", self.cb)
-            monkeypatch.setattr(server, "_flow_start", self._start)
-            monkeypatch.setattr(server, "_deposit_link", self.broker)
-            monkeypatch.setattr(server, "_flow_recover", auth_flow.recover)
-            monkeypatch.setattr(server, "_flow_collect", auth_flow.collect_pass)
-
-        def _auth(self):
-            fresh = auth.CalendarAuth(str(tmp_path))
-            fresh.on_activate = server._rebuild_runtime
-            fresh.read_env()
-            fresh._refresh = self.refresh
-            fresh.refresh_and_verify = lambda refresh_token: helpers.OP
-            return fresh
-
-        def _build_google(self, *args, **kwargs):
-            self.google_builds += 1
-            return self.google
-
-        def _start(self, auth_, cb):
-            self.mints.append(1)
-            return {"auth_url": helpers.GOOGLE_URL, "redirect_uri": helpers.REDIRECT_URI, "instructions": "open it"}
-
-        def active(self, account=helpers.OP, token="rt-1", scopes=tuple(auth.SCOPES)):
-            """An active credential on disk, in the current epoch, newer than the last."""
-            stored = self.auth.store.load_stored("active")
-            self._generation = max(self._generation, (stored.generation or 0.0) if stored else 0.0) + 1.0
-            self.auth.store.write_active(Credential(
-                refresh_token=token, flow=secrets.token_hex(32), generation=self._generation,
-                account=account, scopes=scopes, epoch=self.auth.store.epoch()))
-
-        def warm(self):
-            """In service on an active credential, as after a first call."""
-            self.active()
-            server._auth.activate(server._auth.store.load_active())
-
-        def env_email(self, address):
-            """A restart with `address` configured."""
-            monkeypatch.setenv("GOOGLE_CALENDAR_USER_EMAIL", address)
-            self.auth = self._auth()
-            monkeypatch.setattr(server, "_auth", self.auth)
-            monkeypatch.setattr(server, "_authenticated", False)
-            monkeypatch.setattr(server, "_google", None)
-
-        def active_account(self):
-            stored = self.auth.store.load_active()
-            return None if stored is None else stored.account
-
-    return World()
+    from signin_config import CONFIG
+    world = make_signin_world(CONFIG, on_activate=server._on_activate, on_leave=server._on_leave)
+    return ServerWorld(world, server, monkeypatch)
 
 
 @pytest.fixture
 def fake(server_world):
-    """In service, with Google's Calendar MCP server as a FakeGoogle; returns it."""
+    """In service, with Google's Calendar MCP server as a FakeGoogleMcp; returns it."""
     server_world.warm()
-    return server_world.google
+    return server_world.mcp

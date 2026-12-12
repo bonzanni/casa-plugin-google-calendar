@@ -13,7 +13,7 @@ def test_manifest_declares_the_callback_and_no_stale_protected_tool():
     assert manifest["casa"]["callbacks"] == [{"name": "oauth"}]
     names = [t["name"] for t in manifest["casa"]["protectedTools"]]
     assert "google_calendar_auth_collect" not in names        # must stay unprotected
-    assert manifest["version"] == "0.1.1"
+    assert manifest["version"] == "0.2.0"
 
 
 # ── casa.resultContract — Casa >= 0.290.0 refuses undeclared tools ──
@@ -110,8 +110,10 @@ def test_manifest_result_contract_entries_are_safe_except_setup():
     assert tools["setup_google_calendar"] == {
         "result": "capability", "provides": ["auth_url"],
         "delivers": {"auth_url": "operator_link"}}
-    import server
-    assert server.AUTH_SLOT == "auth_url"
+    # The slot the sign-in library hands the link to Casa in, and the key of
+    # the setup tool's answer that carries Casa's reference to it.
+    from casa_google_signin.testing import AUTH_SLOT
+    assert AUTH_SLOT == "auth_url"
     assert all(entry == {"result": "safe"} for name, entry in tools.items()
                if name != "setup_google_calendar")
 

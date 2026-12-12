@@ -4,11 +4,12 @@ import json
 import pytest
 
 import server
+from casa_google_signin import ConfirmationRequired
 from entries import Calendar
-from google_mcp import ConfirmationRequired
 from google_shape import annotate, entry, events_in
 from helpers import (CAL, EVENTS, IDS, OP, READ_CALLS, SCHEMA, SECONDARY, WRITER, Call, load,
                      run, served_properties, validated)
+from signin_config import CONFIG
 
 SUGGEST = READ_CALLS["suggest_time"]
 
@@ -56,7 +57,7 @@ def test_reads_answer_googles_prompts_once(fake):
 
 
 def test_a_prompt_on_a_read_is_not_caught(fake):
-    fake.fail_next(ConfirmationRequired("list_events", {}, []), tool="list_events")
+    fake.fail_next(ConfirmationRequired("list_events", {}, [], CONFIG.texts.confirmation), tool="list_events")
     with pytest.raises(ConfirmationRequired):
         run(server.list_events)
 
