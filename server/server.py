@@ -13,8 +13,8 @@ from pydantic.fields import FieldInfo
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from auth import (CalendarAuth, RefreshConfigError, RefreshRetryable,
-                  RefreshScopeError, RefreshTerminal, SCOPES, missing_scopes)
+from auth import (OTHER_SESSION_TEXT, CalendarAuth, RefreshConfigError, RefreshRetryable,
+                  RefreshScopeError, RefreshTerminal, SCOPES, belongs_here, missing_scopes)
 from auth_flow import collect_pass as _flow_collect
 from auth_flow import start as _flow_start
 from auth_flow import recover as _flow_recover
@@ -224,10 +224,11 @@ def _sign_in_waiting() -> bool:
     is settled (recovery, or google_calendar_auth_collect, verifies it and
     promotes or discards it) nothing shows that another sign-in is needed, so
     nothing may mint one or ask for one. Post-promote residue (the stage is
-    the active flow) is already settled and does not count.
+    the active flow) is already settled and does not count, and neither does
+    another session's stage: that session settles it.
     """
     staged = _auth.store.load_staged()
-    if staged is None or not staged.flow:
+    if staged is None or not staged.flow or not belongs_here(_auth, staged.owner):
         return False
     active = _auth.store.load_active()
     return active is None or active.flow != staged.flow
@@ -252,6 +253,8 @@ def _require_auth() -> None:
             "google_calendar_auth_collect finishes it."
         )
     stored = _stored_credential()
+    if stored is not None and not belongs_here(_auth, stored.owner):
+        raise ValueError(OTHER_SESSION_TEXT)
     if stored is not None:
         raise ValueError(
             f"Google Calendar's stored sign-in for {stored.account} is kept, but Google did not "
@@ -450,7 +453,12 @@ def setup_google_calendar() -> str:
     # for: one re-consent link is issued below.
     missing_permissions = None
     failure = None
+    other_session = False
     stored = _stored_credential()
+    if stored is not None and not belongs_here(_auth, stored.owner):
+        # Not probed: this client's answer says nothing about it. Not
+        # connected here, so a link is made; signing in replaces it.
+        other_session, stored = True, None
     if stored is not None:
         failure = _stored_credential_failure(stored)
         if failure is None:
@@ -582,6 +590,9 @@ def setup_google_calendar() -> str:
             "once; the user should open it and leave every permission ticked. "
             f"{result['instructions']}"
         )
+    if other_session:
+        result["status"] = "reauthorization_needed"
+        result["instructions"] = f"{OTHER_SESSION_TEXT} {result['instructions']}"
     if dead_credential is not None:
         result["status"] = "reauthorization_needed"
         result["instructions"] = (
@@ -1165,8 +1176,8 @@ async def block_time(
 
 def _leave_service() -> None:
     """Out of service, in memory only: the Google client, the live credential
-    and the calendar list read with it. The full erase runs this once Google
-    has answered and just before it deletes the files. An erase that stops
+    and the calendar list read with it. The full erase runs this once the
+    epoch is raised and just before it deletes the files. An erase that stops
     before that does not run it: a busy lock changed nothing, and an epoch
     written before its error takes the server out of service at the next
     call's per-call check (`_recover`)."""
@@ -1179,8 +1190,8 @@ def _leave_service() -> None:
 
 @_tool
 def erase_google_calendar() -> str:
-    ("Erase everything this plugin holds: withdraws Google Calendar's access at Google and deletes the stored "
-     "sign-in. Run by Casa at uninstall; takes no arguments.")
+    ("Erase everything this plugin holds: deletes the stored sign-in. It does not withdraw Google Calendar's "
+     "access at Google; its report says how. Run by Casa at uninstall; takes no arguments.")
     # Nothing is read from the store after the erase: an unreadable sign-in
     # file would turn the erase's own report into a read fault.
     return _ok(erasure.erase(_auth.store, keep_sign_in=False, before_delete=_leave_service))

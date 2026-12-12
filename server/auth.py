@@ -147,6 +147,34 @@ def _refresh_error_code(exc) -> str:
     return head if _ERROR_CODE_RE.match(head) else ""
 
 
+OTHER_SESSION_TEXT = ("A Google Calendar sign-in was left as it is: it belongs to a session with a different "
+                      "GOOGLE_CALENDAR_USER_EMAIL or GOOGLE_CALENDAR_CLIENT_ID than this one. If either changed "
+                      "after this session started, start a new session; otherwise sign in again to replace it.")
+
+
+def owner_of(auth) -> dict:
+    """This session's owner key: the configured address and the OAuth client
+    ID. A link, a stage and a stored sign-in carry the key of the session that
+    made them."""
+    return {"address": (auth.subject_email or "").lower(), "client": auth.client_id}
+
+
+def belongs_here(auth, owner) -> bool:
+    """Whether a link, stage or sign-in with `owner` belongs to this session.
+
+    Casa can run several of the plugin's processes at once, and one started
+    before GOOGLE_CALENDAR_USER_EMAIL or GOOGLE_CALENDAR_CLIENT_ID changed
+    still has the old values. Every path that collects, acks, activates,
+    adopts, waits on, recovers or deletes one asks this first; what does not
+    belong here is left as it is. A part the record does not carry matches
+    (a record from 0.1.0 carries neither)."""
+    if not isinstance(owner, dict):
+        return True
+    address, client = owner.get("address"), owner.get("client")
+    return ((not isinstance(address, str) or address.lower() == (auth.subject_email or "").lower())
+            and (not isinstance(client, str) or client == auth.client_id))
+
+
 class CalendarAuth:
     SCOPES = SCOPES
 
@@ -213,16 +241,14 @@ class CalendarAuth:
         if cred.account and cred.account.lower() != self._user_email.lower():
             self._report_account_mismatch(cred.account)
             return False
+        if not belongs_here(self, cred.owner):
+            # Not refreshed: another client's invalid_grant would say nothing
+            # about the token, and a refresh failure must not remove it.
+            print(f"Google Calendar plugin: {OTHER_SESSION_TEXT}", file=sys.stderr)
+            return False
         try:
             refreshed = self._refresh(cred.refresh_token, cred.scopes)
         except RefreshTerminal as exc:
-            # Into the withdrawal set BEFORE the file goes: `invalid_grant` is
-            # also Google's answer to a client other than the one the token
-            # was issued to (a rotated GOOGLE_CALENDAR_CLIENT_ID), and that
-            # token still works for its own client. The next full erase
-            # revokes the set. Not caught: a set that cannot be written leaves
-            # the sign-in where it is and stops the step.
-            self.store.add_withdrawal(cred.refresh_token, cred.account)
             print(f"Google Calendar plugin: the stored sign-in is no longer valid "
                   f"({exc}); token removed. Run setup_google_calendar.",
                   file=sys.stderr)
@@ -337,6 +363,8 @@ class CalendarAuth:
                 and cred.generation <= self._active_generation):
             return
         if cred.account and cred.account.lower() != (self._user_email or "").lower():
+            return
+        if not belongs_here(self, cred.owner):
             return
         self.activate(cred)
 
@@ -520,6 +548,10 @@ class CalendarAuth:
     @property
     def subject_email(self) -> str:
         return self._user_email
+
+    @property
+    def client_id(self) -> str | None:
+        return self._client_id
 
     @property
     def active_token(self) -> str | None:

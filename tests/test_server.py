@@ -813,39 +813,22 @@ def test_already_connected_says_an_update_does_not_change_the_authorization(monk
 
 # ── The two erase tools ────────────────────────────────────────────────────
 
-def _erase_with(monkeypatch, answer):
-    """Route the erase tools through a revoke that records each token it is
-    asked about and answers `answer`; returns the list of tokens asked."""
-    asked = []
-
-    def revoke(token, timeout=15.0):
-        asked.append(token)
-        return answer
-
-    real = erasure.erase
-    monkeypatch.setattr(erasure, "erase", lambda store, **kw: real(store, revoke=revoke, **kw))
-    return asked
-
-
-@pytest.mark.parametrize("answer, erasure_value", [("revoked", "complete"), ("failed", "incomplete")])
-def test_the_full_erase_tool_leaves_service(server_world, fake, monkeypatch, answer, erasure_value):
+def test_the_full_erase_tool_leaves_service(server_world, fake, monkeypatch):
     import server
-    asked = _erase_with(monkeypatch, (answer, ""))
     at_walk = []
     walk = erasure._delete_all_but
     monkeypatch.setattr(erasure, "_delete_all_but", lambda *a: (at_walk.append(
         (server._authenticated, server._google is None, server._auth.active_token)), walk(*a))[1])
-    assert json.loads(server.erase_google_calendar())["erasure"] == erasure_value and asked == ["rt-1"]
+    assert json.loads(server.erase_google_calendar())["erasure"] == "complete"
     assert at_walk == [(False, True, None)]                                        # out of service before the walk
     assert server._authenticated is False and server._google is None and server._auth.active_token is None
-    assert (server_world.dir / ACTIVE_NAME).exists() == (answer == "failed")      # a token Google did not confirm is kept
+    assert not (server_world.dir / ACTIVE_NAME).exists()
     with pytest.raises(ValueError, match="setup_google_calendar"):
         run(server.list_events)
 
 
 def test_the_full_erase_tool_returns_the_report_without_reading_the_store_again(server_world, fake, monkeypatch):
     import server
-    _erase_with(monkeypatch, ("revoked", ""))
     real_text, real_bytes = Path.read_text, Path.read_bytes
 
     def read_text(path, *args, **kwargs):
@@ -861,12 +844,11 @@ def test_the_full_erase_tool_returns_the_report_without_reading_the_store_again(
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     out = json.loads(server.erase_google_calendar())       # no READ_FAULT_TEXT error: the erase's own report
-    assert out["erasure"] == "incomplete" and (server_world.dir / ACTIVE_NAME).exists()
+    assert out["erasure"] == "complete" and not (server_world.dir / ACTIVE_NAME).exists()
 
 
 def test_the_full_erase_tool_forgets_the_calendar_list(server_world, fake, monkeypatch):
     import server
-    _erase_with(monkeypatch, ("revoked", ""))
     server._calendar_list = (time.monotonic(), {}, {"shared@example.org": "owner"})   # read before the erase
     assert json.loads(server.erase_google_calendar())["erasure"] == "complete"
     assert server._calendar_list is None
@@ -874,17 +856,15 @@ def test_the_full_erase_tool_forgets_the_calendar_list(server_world, fake, monke
 
 def test_a_full_erase_the_lock_refuses_leaves_the_server_in_service(server_world, fake, monkeypatch):
     import server
-    asked = _erase_with(monkeypatch, ("revoked", ""))
     monkeypatch.setattr(erasure, "ERASE_LOCK_WAIT_S", 0.1)
     google = server._google
     with collect_lock(server_world.dir) as held:
         out = json.loads(server.erase_google_calendar())
-    assert held and out["erasure"] == "incomplete" and asked == []
+    assert held and out["erasure"] == "incomplete" and (server_world.dir / ACTIVE_NAME).exists()
     assert google is not None and server._google is google and server._authenticated and server._auth.active_token == "rt-1"
 
 
 def test_the_data_erase_tool_keeps_the_sign_in_and_service(server_world, fake, monkeypatch):
     import server
-    asked = _erase_with(monkeypatch, ("revoked", ""))
-    assert json.loads(server.erase_google_calendar_data())["erasure"] == "complete" and asked == []
+    assert json.loads(server.erase_google_calendar_data())["erasure"] == "complete"
     assert server._authenticated and server_world.auth.store.load_active().refresh_token == "rt-1"

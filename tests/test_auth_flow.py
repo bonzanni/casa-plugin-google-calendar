@@ -1,16 +1,13 @@
 # tests/test_auth_flow.py
-import io
 import json
 import time
-import urllib.error
 
 import pytest
 from unittest.mock import MagicMock
 
-import auth_flow
 from auth import SCOPES
 from auth_flow import (DROPPED_TEXT, NO_ACCOUNT_TEXT, OLD_SIGN_IN_TEXT, RETRY_TEXT, STAGE_VERIFY_LIMIT_S,
-                       WRONG_ACCOUNT_TEXT, attempt_epoch, collect_lock, collect_pass, give_up, recover, start)
+                       WRONG_ACCOUNT_TEXT, attempt_epoch, collect_lock, collect_pass, recover, start)
 from token_store import Credential, SignInUnreadable
 
 
@@ -102,9 +99,12 @@ def test_start_mints_non_bearer_meta():
     cb.resolve.return_value = fake_route()
     auth.build_auth_url.return_value = "https://accounts.google.com/o"
     auth.store.epoch.return_value = 3
+    auth.subject_email = "User@Example.com"
+    auth.client_id = "client-id"
 
     start(auth, cb)
-    assert cb.mint.call_args[0][1] == {"kind": "google-calendar-oauth", "v": 1, "epoch": 3}
+    assert cb.mint.call_args[0][1] == {"kind": "google-calendar-oauth", "v": 1, "epoch": 3,
+                                       "owner": {"address": "user@example.com", "client": "client-id"}}
 
 
 def test_start_uses_the_redirect_uri_from_casa_verbatim():
@@ -161,6 +161,7 @@ def build_env(tmp_path, staged=None, active=None):
     auth = MagicMock()
     auth.store = store
     auth.subject_email = "user@example.com"
+    auth.client_id = "client-id"
     cb = MagicMock()
     return auth, cb, store
 
@@ -1007,53 +1008,9 @@ def test_recovery_queues_a_notice_for_a_partial_consent(tmp_path):
     cb.ack.assert_called_once_with(FLOW)
 
 
-# ── revoke_token against Google's documented answers ─────────────────────
-
-class _Resp:
-    def __init__(self, status):
-        self.status = status
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-def _http_error(code, body):
-    return urllib.error.HTTPError(auth_flow.REVOKE_URI, code, "x", {},
-                                  io.BytesIO(json.dumps(body).encode()))
-
-
-@pytest.mark.parametrize("raised, returned, outcome", [
-    (None, 200, "revoked"),
-    (_http_error(400, {"error": "invalid_token"}), None, "already_invalid"),
-    (_http_error(400, {"error": "invalid_request"}), None, "failed"),
-    (_http_error(503, {"error": "backend_error"}), None, "failed"),
-    (urllib.error.URLError("no route"), None, "failed"),
-    (TimeoutError("timed out"), None, "failed"),
-])
-def test_revoke_token_confirms_only_what_google_confirmed(monkeypatch, real_revoke_token,
-                                                          raised, returned, outcome):
-    seen = {}
-
-    def fake_urlopen(req, timeout):
-        seen["req"] = req
-        if raised is not None:
-            raise raised
-        return _Resp(returned)
-
-    monkeypatch.setattr(auth_flow.urllib.request, "urlopen", fake_urlopen)
-    assert real_revoke_token("rt-1")[0] == outcome
-    req = seen["req"]
-    assert req.full_url == "https://oauth2.googleapis.com/revoke"
-    assert req.get_method() == "POST"
-    assert req.data == b"token=rt-1"
-
-
-# ── The epoch, the withdrawal set and the verdict on a stage ─────────────
+# ── The epoch and the verdict on a stage ─────────────
 # These run the real CalendarAuth, TokenStore and CasaCallback in the `world`
-# fixture (conftest.py); only Google's three answers are stood in for.
+# fixture (conftest.py); only Google's two answers are stood in for.
 
 OP = "operator@example.com"
 JO = "jo@example.org"
@@ -1061,7 +1018,12 @@ FULL = tuple(SCOPES)
 
 
 def collect(world):
-    return collect_pass(world.auth, world.cb, revoke=world.revoke)
+    return collect_pass(world.auth, world.cb)
+
+
+def held(world) -> str:
+    """Everything in the data directory's files: a token not in it is deleted."""
+    return " ".join(p.read_text() for p in world.store.dir.iterdir() if p.is_file())
 
 
 # The account check, both sides of each.
@@ -1073,7 +1035,7 @@ def test_another_accounts_sign_in_is_not_connected(world):
     assert out["promoted"] is False and world.store.load_staged() is None
     # the operator's stays in service
     assert world.store.load_active().refresh_token == "rt-A" and world.auth.active_token == "rt-A"
-    assert world.revoke.calls == ["rt-B"] and not world.google.works("rt-B") and world.withdrawn() == []
+    assert "rt-B" not in held(world) and world.google.works("rt-B")         # deleted here, not revoked at Google
     assert WRONG_ACCOUNT_TEXT.format(account=JO, configured=OP) in out["messages"]
 
 
@@ -1119,79 +1081,175 @@ def test_a_link_from_after_an_erase_connects(world):
     assert out["promoted"] and world.store.load_active().refresh_token == "rt-B"
 
 
+# Two sessions over one data directory and spool, each a CalendarAuth of its
+# own: an old session's, still configured as it was, and a new one's after the
+# address or the OAuth client changed. A link, a stage and a stored sign-in
+# belong to the session that made them; another session leaves them alone.
+
+OTHER_SESSION = "belongs to a session with a different"
+NEW_CLIENT = {"address": OP, "client": "client-new"}
+
+
+def _session(world, monkeypatch, client="client-id", address=OP):
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", client)
+    world.configure(address)
+    return world.auth
+
+
+def _own(world, name, owner):
+    """Write `owner` on a stored file, as the session that made it does."""
+    path = world.store.dir / name
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), owner=owner)))
+
+def _two_processes(world):
+    world.connect("rt-A")
+    op = world.auth
+    world.configure(JO)
+    return op, world.auth
+
+
+def test_a_link_is_collected_only_by_the_process_configured_for_its_address(world):
+    op, jo = _two_processes(world)
+    world.attempt("h1", token="rt-jo", account=JO, owner={"address": JO})
+    out = collect_pass(op, world.cb)
+    assert "code-h1" not in world.exchange.calls and "h1" not in world.cb.acked
+    assert (world.spool / "results" / "h1.json").exists()                     # not collected either
+    assert any(OTHER_SESSION in m for m in out["messages"]) and op.active_token == "rt-A"
+    out = collect_pass(jo, world.cb)
+    assert out["promoted"] and world.exchange.calls.count("code-h1") == 1
+    assert world.store.load_active().refresh_token == "rt-jo" and world.store.load_active().account == JO
+
+
+def test_a_stage_for_another_address_is_left_to_its_own_process(world):
+    op, jo = _two_processes(world)
+    world.attempt("h1", token="rt-jo", account=JO, owner={"address": JO})
+    world.google.retryable = {"rt-jo"}
+    assert collect_pass(jo, world.cb)["status"] == "retry_later"               # staged, Google not reachable yet
+    verified = list(world.google.identity_calls)
+    out = collect_pass(op, world.cb)
+    assert world.google.identity_calls == verified and "h1" not in world.cb.acked
+    assert out["status"] == "ok" and world.store.load_staged().refresh_token == "rt-jo"   # left alone, and not wedged
+    world.google.retryable = False
+    assert collect_pass(jo, world.cb)["promoted"] and world.store.load_active().account == JO
+
+
+# OAuth client rotation: a session started before GOOGLE_CALENDAR_CLIENT_ID
+# changed still has the old client, for which the new client's token answers
+# invalid_grant. It must not take that answer as a dead sign-in.
+
+@pytest.mark.parametrize("slot", ["active", "staged"])
+def test_a_process_with_another_client_leaves_its_sign_in_alone(world, monkeypatch, slot):
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-new")
+    world.configure(OP)
+    new = world.auth
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"} if slot == "staged" else False
+    collect(world)                                                # connected, or staged and not verified yet
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-id")   # the old session's process
+    world.configure(OP)
+    old = world.auth
+    world.google.other_clients.add("rt-N")                         # what Google answers the old client
+    before = held(world)
+    assert recover(old, world.cb) != "promoted" and old.active_token is None
+    assert held(world) == before and world.cb.acked == (["h1"] if slot == "active" else [])   # nothing deleted
+    world.google.other_clients.discard("rt-N")
+    world.google.retryable = False
+    monkeypatch.setenv("GOOGLE_CALENDAR_CLIENT_ID", "client-new")
+    recover(new, world.cb)
+    assert new.active_token == "rt-N" and world.store.load_active().refresh_token == "rt-N"
+
+
+def test_a_ready_link_of_another_client_is_left_for_its_session(world, monkeypatch):
+    world.attempt("h1", token="rt-N", owner=NEW_CLIENT)                       # minted by the new client's session
+    old = _session(world, monkeypatch)
+    out = collect_pass(old, world.cb)
+    assert world.exchange.calls == [] and world.cb.acked == [] and not out["promoted"]
+    new = _session(world, monkeypatch, "client-new")
+    assert collect_pass(new, world.cb)["promoted"] and world.exchange.calls == ["code-h1"]
+    assert new.active_token == "rt-N" and world.cb.acked == ["h1"]
+
+
+@pytest.mark.parametrize("link", [None, NEW_CLIENT], ids=["link-from-0.1.0", "link-of-the-new-client"])
+def test_a_committed_sign_in_of_another_session_is_neither_activated_nor_acked(world, monkeypatch, link):
+    """The new client's session promoted the sign-in and stopped before its
+    ack; Casa then reports the result claimed, to whichever session asks."""
+    rec = world.attempt("h1", claimed=True, owner=link)
+    world.store.write_active(Credential("rt-N", "h1", rec["minted_ts"], OP, FULL))
+    _own(world, "oauth_token.json", NEW_CLIENT)
+    old = _session(world, monkeypatch)
+    out = collect_pass(old, world.cb)
+    assert old.active_token is None and world.cb.acked == [] and not out["promoted"]
+    new = _session(world, monkeypatch, "client-new")
+    out = collect_pass(new, world.cb)
+    assert new.active_token == "rt-N" and world.cb.acked == ["h1"] and out["promoted"]
+
+
+@pytest.mark.parametrize("settled", ["connected", "dropped"])
+def test_a_notice_is_delivered_only_to_the_session_it_is_for(world, monkeypatch, settled):
+    """The new client's session settled its retained stage in a recovery, with
+    nobody listening, so the sentence waits in the notice file. A signed-out
+    session of the old client does not receive it, nor use up its offers."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N", owner=NEW_CLIENT)
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"
+    world.google.retryable = False
+    world.google.withholds_account = settled == "dropped"
+    recover(new, world.cb)
+    notice = f"Google Calendar connected as {OP}." if settled == "connected" else NO_ACCOUNT_TEXT
+    old = _session(world, monkeypatch)
+    for _ in range(3):
+        assert notice not in collect_pass(old, world.cb)["messages"]
+    assert notice in collect_pass(new, world.cb)["messages"]
+
+
+def test_a_link_from_0_1_0_is_judged_by_the_owner_of_its_stage(world, monkeypatch):
+    """A 0.1.0 link carries no owner; once the new client's session has
+    exchanged it, its stage does. Casa then reports the result claimed, to
+    whichever session asks."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"            # exchanged, staged, not verified yet
+    world.claim("h1")
+    old = _session(world, monkeypatch)
+    collect_pass(old, world.cb)
+    assert world.exchange.calls == ["code-h1"] and world.cb.acked == []
+    assert world.store.load_staged().refresh_token == "rt-N"
+    world.google.retryable = False
+    assert collect_pass(new, world.cb)["promoted"] and new.active_token == "rt-N"
+    assert world.exchange.calls == ["code-h1"] and world.cb.acked == ["h1"]
+
+
+def test_another_sessions_stage_holds_back_only_its_own_link(world, monkeypatch):
+    """Beside the new client's retained stage and its claimed 0.1.0 link, the
+    old session's own ready link is still this session's to finish."""
+    new = _session(world, monkeypatch, "client-new")
+    world.attempt("h1", token="rt-N")
+    world.google.retryable = {"rt-N"}
+    assert collect_pass(new, world.cb)["status"] == "retry_later"
+    world.claim("h1")
+    old = _session(world, monkeypatch)
+    world.attempt("h2", token="rt-O", owner={"address": OP, "client": "client-id"})
+    assert collect_pass(old, world.cb)["promoted"]
+    assert world.exchange.calls == ["code-h1", "code-h2"] and world.cb.acked == ["h2"]
+    assert old.active_token == "rt-O" and (world.spool / "attempts" / "h1.json").exists()
+
+
 # One plain test each for the rest.
 
 def test_start_stamps_the_epoch_and_takes_no_lock(world):
     world.store.bump_epoch()
     with collect_lock(world.store.dir) as held:
         out = start(world.auth, world.cb)
-    assert held and "auth_url" in out and world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1}]
+    assert held and "auth_url" in out
+    assert world.cb.minted == [{"kind": "google-calendar-oauth", "v": 1, "epoch": 1,
+                                "owner": {"address": OP, "client": "client-id"}}]
 
 
 def test_attempt_epoch_reads_the_link_metadata():
     assert attempt_epoch({"meta": {"epoch": 2}}) == 2
     assert attempt_epoch({"meta": None}) == 0 and attempt_epoch({"meta": {"epoch": "2"}}) == 0
-
-
-@pytest.mark.parametrize("account", [OP, None])
-def test_give_up_keeps_the_configured_or_an_unknown_accounts_token_for_the_erase(world, account):
-    world.google.issue("rt-A", OP)
-    give_up(world.auth, "rt-A", account, revoke=world.revoke)
-    assert world.withdrawn() == ["rt-A"] and world.revoke.calls == [] and world.google.works("rt-A")
-
-
-def test_give_up_revokes_another_accounts_token_once_and_keeps_it_if_that_fails(world):
-    world.google.issue("rt-B", JO)
-    give_up(world.auth, "rt-B", JO, revoke=world.revoke)
-    assert world.revoke.calls == ["rt-B"] and world.withdrawn() == []
-    world.google.issue("rt-C", JO)
-    world.revoke.result = "failed"
-    give_up(world.auth, "rt-C", JO, revoke=world.revoke)
-    assert world.withdrawn() == ["rt-C"]
-
-
-def test_a_stored_token_is_given_up_before_its_slot_is_overwritten(world, monkeypatch):
-    world.connect("rt-A")
-    world.stage("rt-S")
-    world.store.bump_epoch()      # both now of an older epoch
-    world.attempt("h2", token="rt-B")
-    seen = {}
-    for name in ("stage", "promote"):
-        real = getattr(world.store, name)
-        monkeypatch.setattr(world.store, name, lambda *a, _r=real, _n=name, **k: (
-            seen.__setitem__(_n, world.withdrawn()), _r(*a, **k))[1])
-    out = collect(world)
-    assert out["promoted"] and seen == {"stage": ["rt-S"], "promote": ["rt-S", "rt-A"]} and world.revoke.calls == []
-
-
-def test_a_held_stage_is_given_up_before_the_code_is_spent(world, monkeypatch):
-    # the plan departs from sheet §9 here
-    world.stage("rt-S", account=JO)
-    world.store.record_verdict("flow-1", "wrong_account", "m", JO)
-    world.store.bump_epoch()                                 # kept by an erase that could not withdraw it
-    world.attempt("h2", token="rt-A")
-    real = world.revoke
-
-    class Stop(BaseException):
-        pass
-
-    def revoke_then_stop(token, timeout=15.0):
-        real(token, timeout)
-        raise Stop                                           # the process stops once Google has answered
-
-    monkeypatch.setattr(world, "revoke", revoke_then_stop)
-    with pytest.raises(Stop):
-        collect(world)
-    assert world.exchange.calls == [] and real.calls == ["rt-S"] and world.cb.acked == []
-    world.claim("h2")                         # Casa reconciles the pickup: the result is only in its journal now
-    assert sorted(p.name for p in (world.spool / "results").iterdir()) == [".collect-h2-deadbeef"]
-    monkeypatch.setattr(world, "revoke", real)
-    out = collect(world)                                     # the retry, through cb.held, with the code unspent
-    assert out["promoted"] and world.exchange.calls == ["code-h2"]
-    assert world.store.load_active().refresh_token == "rt-A"
-    assert real.answers == ["revoked", "already_invalid"] and world.withdrawn() == []
-    assert [t for t in ("rt-S", "rt-A") if world.google.works(t)] == ["rt-A"]
-    assert "rt-A" in world.store.credential_files().values()                 # what Task 12's full erase revokes
 
 
 def test_a_denied_sign_in_leaves_the_held_stage_alone(world):
@@ -1200,67 +1258,27 @@ def test_a_denied_sign_in_leaves_the_held_stage_alone(world):
     world.store.bump_epoch()
     world.attempt("h2", query=[["error", "access_denied"]])
     out = collect(world)
-    assert world.revoke.calls == [] and world.exchange.calls == [] and world.google.works("rt-S")
+    assert world.exchange.calls == []
     assert world.store.load_stored("staged").refresh_token == "rt-S" and world.cb.acked == ["h2"]
     assert "Authorization was not granted (access_denied). Nothing has changed." in out["messages"]
-
-
-@pytest.mark.parametrize("configured, result, revoked, withdrawn", [
-    (OP, None, ["rt-S"], []), (OP, "failed", ["rt-S"], ["rt-S"]),
-    (JO, None, [], ["rt-S"])])                          # restarted for Jo: the verdict's account is now the configured one
-def test_a_held_stage_is_given_up_with_the_account_its_verdict_records(world, monkeypatch, configured, result,
-                                                                       revoked, withdrawn):
-    world.stage("rt-S", account=JO)
-    real = world.store.record_verdict
-
-    class Stop(BaseException):
-        pass
-
-    def record_then_stop(*a, **k):
-        real(*a, **k)
-        raise Stop                                           # the process stops just after the verdict is written
-
-    monkeypatch.setattr(world.store, "record_verdict", record_then_stop)
-    with pytest.raises(Stop):
-        collect(world)                                       # Google answers Jo: a wrong_account verdict
-    monkeypatch.setattr(world.store, "record_verdict", real)
-    assert world.store.load_stored("staged").verdict == {"disposition": "wrong_account", "account": JO,
-                                                         "message": WRONG_ACCOUNT_TEXT.format(account=JO, configured=OP)}
-    world.store.bump_epoch()
-    world.configure(configured)
-    world.attempt("h2", token="rt-A", account=configured)
-    world.revoke.result = result
-    out = collect(world)
-    assert out["promoted"] and world.revoke.calls == revoked and world.google.works("rt-S") == bool(withdrawn)
-    assert world.store.withdrawals() == [{"token": t, "account": JO} for t in withdrawn]
-
-
-def test_a_second_sign_in_keeps_the_first_token_for_the_erase(world):          # sheet §9 step 2
-    world.connect("rt-A")
-    out = world.connect("rt-B")
-    assert out["promoted"] and world.withdrawn() == ["rt-A"] and world.revoke.calls == [] and world.google.works("rt-B")
 
 
 def test_a_new_configured_account_replaces_the_old_ones_sign_in(world):        # sheet §9 step 4
     world.connect("rt-A")
     world.configure(JO)
     out = world.connect("rt-B", account=JO)
-    assert out["promoted"] and world.revoke.calls == ["rt-A"] and world.withdrawn() == [] and world.google.works("rt-B")
+    assert out["promoted"] and world.store.load_active().refresh_token == "rt-B" and "rt-A" not in held(world)
 
 
-@pytest.mark.parametrize("case, withdrawn, revoked", [
-    ("missing_scopes", ["rt-staged"], []), ("terminal", ["rt-staged"], []), ("no_account", ["rt-staged"], []),
-    ("wrong_account", [], ["rt-staged"]), ("wrong_account_revoke_fails", ["rt-staged"], ["rt-staged"])])
-def test_a_stage_that_is_not_connected_is_given_up_as_its_verdict_says(world, case, withdrawn, revoked):
-    world.stage(scopes=FULL[:-1] if case == "missing_scopes" else FULL, account=JO if case.startswith("wrong") else OP)
+@pytest.mark.parametrize("case", ["missing_scopes", "terminal", "no_account", "wrong_account"])
+def test_a_stage_that_is_not_connected_is_deleted_as_its_verdict_says(world, case):
+    world.stage(scopes=FULL[:-1] if case == "missing_scopes" else FULL, account=JO if case == "wrong_account" else OP)
     if case == "terminal":
-        world.google.revoke("rt-staged")
+        world.google.other_clients.add("rt-staged")
     world.google.withholds_account = case == "no_account"
-    if case.endswith("fails"):
-        world.revoke.result = "failed"
     out = collect(world)
     assert out["promoted"] is False and world.store.load_staged() is None and world.store.load_active() is None
-    assert world.withdrawn() == withdrawn and world.revoke.calls == revoked and world.cb.acked == ["flow-1"]
+    assert "rt-staged" not in held(world) and world.cb.acked == ["flow-1"]
     if case == "no_account":
         assert NO_ACCOUNT_TEXT in out["messages"]
 
@@ -1269,13 +1287,13 @@ def test_a_verdict_is_recorded_before_anything_is_done_about_it(world, monkeypat
     world.stage()
     world.google.withholds_account = True
     events = []
-    for obj, name in [(world.store, "record_verdict"), (world.store, "add_withdrawal"), (world.store, "queue_notice"),
+    for obj, name in [(world.store, "record_verdict"), (world.store, "queue_notice"),
                       (world.cb, "ack"), (world.store, "discard_staged")]:
         real = getattr(obj, name)
         monkeypatch.setattr(obj, name, lambda *a, _r=real, _n=name, **k: (
             events.append(_n), _r(*a, **k))[1])
-    recover(world.auth, world.cb, revoke=world.revoke)
-    assert events == ["record_verdict", "add_withdrawal", "queue_notice", "ack", "discard_staged"]
+    recover(world.auth, world.cb)
+    assert events == ["record_verdict", "queue_notice", "ack", "discard_staged"]
 
 
 def test_a_stage_with_a_verdict_is_finished_and_not_decided_again(world):
@@ -1285,7 +1303,7 @@ def test_a_stage_with_a_verdict_is_finished_and_not_decided_again(world):
     world.store.queue_notice("flow-1:no_account", NO_ACCOUNT_TEXT)
     out = collect(world)                                    # Google would now answer the configured address
     assert world.google.identity_calls == [] and world.store.load_active() is None and out["promoted"] is False
-    assert out["messages"].count(NO_ACCOUNT_TEXT) == 1 and world.withdrawn() == ["rt-staged"]
+    assert out["messages"].count(NO_ACCOUNT_TEXT) == 1 and "rt-staged" not in held(world)
     assert world.cb.acked == ["flow-1"] and world.store.load_staged() is None
 
 
@@ -1298,9 +1316,9 @@ def test_a_stage_google_cannot_verify_is_dropped_after_the_limit(world, monkeypa
     out = collect(world)
     if age <= STAGE_VERIFY_LIMIT_S:
         assert out["status"] == "retry_later" and RETRY_TEXT in out["messages"] and world.exchange.calls == []
-        assert world.store.load_staged().refresh_token == "rt-staged" and world.cb.acked == [] and world.withdrawn() == []
+        assert world.store.load_staged().refresh_token == "rt-staged" and world.cb.acked == []
     else:                                                    # dropped, and the later result proceeds
-        assert DROPPED_TEXT in out["messages"] and world.withdrawn() == ["rt-staged"] and world.cb.acked == ["flow-1", "h2"]
+        assert DROPPED_TEXT in out["messages"] and "rt-staged" not in held(world) and world.cb.acked == ["flow-1", "h2"]
         assert world.exchange.calls == ["code-h2"] and out["promoted"] and world.store.load_active().refresh_token == "rt-B"
 
 
@@ -1315,10 +1333,10 @@ def test_of_two_finished_sign_ins_only_the_newer_is_exchanged(world, retryable):
         world.google.retryable = False
         out = collect(world)
     assert world.exchange.calls == ["code-h2"] and world.store.load_active().refresh_token == "rt-new"
-    assert out["promoted"] and world.withdrawn() == [] and world.cb.acked == ["h2", "h1"]
+    assert out["promoted"] and world.cb.acked == ["h2", "h1"]
 
 
 def test_recover_lets_an_unreadable_sign_in_file_through(world):
     world.stage()
     with world.unreadable("staged"), pytest.raises(SignInUnreadable):
-        recover(world.auth, world.cb, revoke=world.revoke)
+        recover(world.auth, world.cb)

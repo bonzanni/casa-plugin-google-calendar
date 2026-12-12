@@ -1,6 +1,6 @@
 {
   "name": "google-calendar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Google Calendar integration for the agent — read the user's calendars, keep their own entries, and send, change, cancel and answer meetings via per-user OAuth 2.0 through Google's hosted Calendar MCP server. Consent completes through casa's authorization-callback endpoint; the refresh token is persisted in plugin data.",
   "author": {
     "name": "Nicola Bonzanni",
@@ -76,7 +76,7 @@
       },
       {
         "name": "erase_google_calendar",
-        "summary": "Withdraws Google Calendar's access at Google and deletes the stored sign-in. Reconnecting needs a new sign-in."
+        "summary": "Deletes the stored sign-in. Does not withdraw Google Calendar's access at Google (see the report). Reconnecting needs a new sign-in."
       },
       {
         "name": "erase_google_calendar_data",

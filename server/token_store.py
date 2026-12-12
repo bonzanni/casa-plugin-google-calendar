@@ -10,14 +10,12 @@ Every write is atomic and crash-durable — temp file, fsync, os.replace, fsync
 the directory — because casa's ack is a strict-fsync settlement receipt and
 treats the consumer's store as already committed.
 
-Three more things live beside the two slots. The sign-in epoch is a counter a
+Two more things live beside the two slots. The sign-in epoch is a counter a
 full erase raises: a stage and a stored sign-in carry the epoch they were made
 in, and `load_active` / `load_staged` return only the current epoch's, so
 nothing from before an erase is served or promoted after it. A stage's verdict
 records, on the stage itself, the decision not to connect it, so a restart
-finishes that decision and asks nobody again. The withdrawal set names every
-token the plugin stopped using without Google's confirmation that it is
-revoked, for the full erase to revoke.
+finishes that decision and asks nobody again.
 
 A file that is there and cannot be read is never treated as an empty one: the
 readers raise SignInUnreadable.
@@ -35,7 +33,6 @@ ACTIVE_NAME = "oauth_token.json"
 STAGED_NAME = "oauth_token.staged.json"
 NOTICE_NAME = "pending_notices.json"
 EPOCH_NAME = "sign_in_epoch"          # an integer; 0 when absent; no erase deletes it
-WITHDRAW_NAME = "withdraw.json"       # {"v": 1, "tokens": [{"token": str, "account": str or null}]}
 SCHEMA_VERSION = 3
 
 READ_FAULT_TEXT = ("A Google Calendar sign-in file could not be read just now, so this step stopped. "
@@ -53,9 +50,9 @@ class StagedFlowMismatch(RuntimeError):
 
 
 class SignInUnreadable(OSError):
-    """A sign-in file is there and the read failed. Not "no sign-in": the file
-    may hold a live grant, so the step that needed it stops. str() is always
-    READ_FAULT_TEXT, whatever it was given."""
+    """A sign-in file is there and the read failed. Not "no sign-in", so the
+    step that needed it stops instead of starting a new sign-in over it. str()
+    is always READ_FAULT_TEXT, whatever it was given."""
 
     def __init__(self, *args):
         super().__init__(READ_FAULT_TEXT)
@@ -79,6 +76,10 @@ class Credential:
     # Staged record only: {"disposition", "message", "account"}, the decision
     # not to connect this stage.
     verdict: dict | None = None
+    # The session that made it: {"address", "client"}, its configured address
+    # and OAuth client ID (auth.owner_of). stage() records it, promote keeps
+    # it; None for a record from 0.1.0. Another session leaves it alone.
+    owner: dict | None = None
 
 
 def _tmp_path(path: Path) -> Path:
@@ -158,6 +159,7 @@ def _read(path: Path) -> Credential | None:
         epoch=epoch if type(epoch) is int else 0,
         staged_ts=float(staged_ts) if _is_number(staged_ts) else 0.0,
         verdict=_read_verdict(raw.get("verdict")),
+        owner=raw.get("owner") if isinstance(raw.get("owner"), dict) else None,
     )
 
 
@@ -172,6 +174,7 @@ def _staged_payload(cred: Credential) -> dict:
         "staged_ts": cred.staged_ts,
         "epoch": cred.epoch,
         "verdict": cred.verdict,
+        "owner": cred.owner,
     }
 
 
@@ -182,39 +185,10 @@ class TokenStore:
         self._staged = self._dir / STAGED_NAME
         self._notices = self._dir / NOTICE_NAME
         self._epoch = self._dir / EPOCH_NAME
-        self._withdraw = self._dir / WITHDRAW_NAME
 
     @property
     def dir(self) -> Path:
         return self._dir
-
-    def credential_files(self) -> dict[str, str | None]:
-        """Every credential file on disk -> its refresh token, or None when the
-        file is there but is not a readable credential.
-
-        Covers the active and staged slots AND their write temporaries: a write
-        interrupted between fsync and rename leaves a whole token there. None
-        is deliberately not "no token": a file that cannot be read, or cut
-        short, may hold a live grant or part of one, and nothing in it can
-        prove otherwise. Only a missing file is absent.
-        """
-        found: dict[str, str | None] = {}
-        for slot in (self._active, self._staged):
-            for path in (slot, _tmp_path(slot)):
-                try:
-                    raw = path.read_bytes()
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    found[path.name] = None
-                    continue
-                try:
-                    parsed = json.loads(raw)
-                except ValueError:
-                    parsed = None
-                token = parsed.get("refresh_token") if isinstance(parsed, dict) else None
-                found[path.name] = token if isinstance(token, str) and token else None
-        return found
 
     # ── The sign-in epoch ──────────────────────────────────────────────────
     # A full erase raises it. Nothing made in an earlier epoch is used again:
@@ -263,13 +237,13 @@ class TokenStore:
         return self._load_current("staged")
 
     def stage(self, refresh_token: str, flow: str, minted_ts: float | None,
-              scopes: tuple[str, ...]) -> None:
+              scopes: tuple[str, ...], owner: dict | None = None) -> None:
         cred = Credential(
             refresh_token, flow,
             # Normalized here, once: casa permits a null mint clock, and a null
             # generation would make the supersession tuple incomparable.
             minted_ts if minted_ts is not None else 0.0,
-            None, tuple(scopes), epoch=self.epoch(), staged_ts=time.time())
+            None, tuple(scopes), epoch=self.epoch(), staged_ts=time.time(), owner=owner)
         self._dir.mkdir(parents=True, exist_ok=True)
         _durable_write(self._staged, _staged_payload(cred))
 
@@ -292,6 +266,7 @@ class TokenStore:
             account=account,
             scopes=staged.scopes,
             epoch=staged.epoch,
+            owner=staged.owner,
         )
         self.write_active(cred)
         self.discard_staged()
@@ -326,6 +301,7 @@ class TokenStore:
             "account": cred.account,
             "scopes": list(cred.scopes),
             "epoch": cred.epoch,
+            "owner": cred.owner,
             "committed_ts": time.time(),
         }
         _durable_write(self._active, payload)
@@ -343,60 +319,6 @@ class TokenStore:
         except FileNotFoundError:
             return
         _fsync_dir(self._dir)
-
-    # ── The withdrawal set ─────────────────────────────────────────────────
-    # Every token the plugin stopped using without Google's confirmation that
-    # it is revoked. The full erase revokes each and drops it. One entry per
-    # token; the account is the one Google named for it, None when it named
-    # none. The caller holds collect.lock.
-
-    def withdrawals(self) -> list[dict]:
-        """`[{"token", "account"}]`; [] when the file is absent.
-
-        SignInUnreadable when the file is there and the read failed: an empty
-        answer would let add_withdrawal overwrite tokens that are still live.
-        Content that is not the set is [], as in `_read`: nothing in it can be
-        read.
-        """
-        try:
-            raw = json.loads(self._withdraw.read_text())
-        except FileNotFoundError:
-            return []
-        except OSError as exc:
-            raise SignInUnreadable() from exc
-        except ValueError:
-            return []
-        items = raw.get("tokens") if isinstance(raw, dict) else None
-        if not isinstance(items, list):
-            return []
-        out = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            token, account = item.get("token"), item.get("account")
-            if not isinstance(token, str) or not token:
-                continue
-            out.append({"token": token,
-                        "account": account if isinstance(account, str) else None})
-        return out
-
-    def add_withdrawal(self, token: str, account: str | None = None) -> None:
-        """Add `token` to the set; a token already in it stays as it is."""
-        entries = self.withdrawals()
-        if any(entry["token"] == token for entry in entries):
-            return
-        self._write_withdrawals(entries + [{"token": token, "account": account}])
-
-    def drop_withdrawal(self, token: str) -> None:
-        """Take `token` out of the set."""
-        entries = self.withdrawals()
-        kept = [entry for entry in entries if entry["token"] != token]
-        if len(kept) != len(entries):
-            self._write_withdrawals(kept)
-
-    def _write_withdrawals(self, entries: list[dict]) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
-        _durable_write(self._withdraw, {"v": 1, "tokens": entries})
 
     # ── Pending user-facing notices ────────────────────────────────────────
     # A flow can be resolved with nobody listening — startup recovery settles
@@ -432,8 +354,9 @@ class TokenStore:
     # outcome (a settlement whose ack failed, settled again next startup) is a
     # no-op instead of a second identical sentence.
 
-    def queue_notice(self, key: str, message: str) -> None:
-        """Durably record a user-facing outcome, at most once per `key`.
+    def queue_notice(self, key: str, message: str, owner: dict | None = None) -> None:
+        """Durably record a user-facing outcome, at most once per `key`, for
+        the session `owner` (auth.owner_of) whose recovery reached it.
 
         Callers MUST write the notice BEFORE the ack it describes: the ack is a
         settlement receipt that tears the flow down, so a notice written after
@@ -445,19 +368,20 @@ class TokenStore:
             return
         self._dir.mkdir(parents=True, exist_ok=True)
         self._write_records(
-            records + [{"key": key, "message": message, "offered": 0}]
+            records + [{"key": key, "message": message, "offered": 0, "owner": owner}]
         )
 
-    def peek_notices(self) -> list[str]:
-        """Every notice still owed the user. Removes nothing, counts nothing.
+    def peek_notices(self, mine=lambda owner: True) -> list[str]:
+        """Every notice still owed the user, of those whose owner `mine`
+        accepts. Removes nothing, counts nothing.
 
         Read must not be destructive: the caller may still fail before it has
         delivered what it read. Call under the collect lock.
         """
         return [r["message"] for r in self._load_records()
-                if r["offered"] < NOTICE_OFFER_LIMIT]
+                if r["offered"] < NOTICE_OFFER_LIMIT and mine(r["owner"])]
 
-    def record_notices_offered(self) -> None:
+    def record_notices_offered(self, mine=lambda owner: True) -> None:
         """Count one offer against every notice a completed pass returned, and
         retire those that have now been offered NOTICE_OFFER_LIMIT times.
 
@@ -469,7 +393,8 @@ class TokenStore:
         if not records:
             return
         for record in records:
-            record["offered"] += 1
+            if mine(record["owner"]):
+                record["offered"] += 1
         self._write_records(
             [r for r in records if r["offered"] < NOTICE_OFFER_LIMIT]
         )
@@ -499,6 +424,8 @@ class TokenStore:
                 # at-least-once bias says re-offer, never silently retire.
                 "offered": offered if isinstance(offered, int)
                 and not isinstance(offered, bool) and offered >= 0 else 0,
+                # Read through auth.belongs_here; a notice from 0.1.0 has none.
+                "owner": item.get("owner") if isinstance(item.get("owner"), dict) else None,
             })
         return out
 

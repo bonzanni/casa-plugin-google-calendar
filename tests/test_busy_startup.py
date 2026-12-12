@@ -29,7 +29,7 @@ import server
 from auth import SCOPES
 from google_shape import annotate
 from helpers import CAL, GOOGLE_URL, IDS, LATER, OP, READ_CALLS, START, STARTS, TITLES, load, run
-from token_store import ACTIVE_NAME, READ_FAULT_TEXT, SignInUnreadable
+from token_store import ACTIVE_NAME, READ_FAULT_TEXT, STAGED_NAME, SignInUnreadable
 
 SUBJECT = OP
 # What list_events returns: Google's answer, annotated.
@@ -340,6 +340,47 @@ def test_a_tool_call_first_then_setup_still_mints_nothing_behind_a_waiting_sign_
 
     assert world.mints == []
     assert result["status"] == "retry_later"
+
+
+@pytest.mark.parametrize("owner", [{"address": "jo@example.org", "client": "client-id"},
+                                   {"address": OP, "client": "client-old"}], ids=["address", "client"])
+def test_setup_mints_while_only_another_sessions_sign_in_waits(world, monkeypatch, owner):
+    """A sign-in staged by another session (an old one, after the address or
+    the OAuth client changed, or the old one's after a rotation) is that
+    session's to settle: this one neither verifies it nor waits for it."""
+    from auth import RefreshRetryable
+    world.auth.store.stage("rt-jo", "b" * 64, time.time(), ALL_SCOPES)
+    path = world.dir / STAGED_NAME
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), owner=owner)))
+    verified = []
+
+    def unverifiable(refresh_token):
+        verified.append(refresh_token)
+        raise RefreshRetryable("temporarily_unavailable")
+    monkeypatch.setattr(world.auth, "refresh_and_verify", unverifiable)
+    world.server._startup()
+
+    result = json.loads(world.server.setup_google_calendar())
+
+    assert world.mints == [1] and verified == [] and result.get("status") != "retry_later"
+    assert world.auth.store.load_staged().refresh_token == "rt-jo"          # left for its own process
+
+
+def test_setup_leaves_a_sign_in_from_another_client_alone_and_says_why(world, monkeypatch):
+    """A session started before the OAuth client changed: the stored sign-in
+    was made with the new client, which this session does not have."""
+    _active(world)
+    path = world.dir / ACTIVE_NAME
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), owner={"address": OP, "client": "client-new"})))
+    before = path.read_text()
+    world.server._startup()
+
+    result = json.loads(world.server.setup_google_calendar())
+
+    assert world.refresh.calls == 0 and path.read_text() == before          # not refreshed, not touched
+    assert "belongs to a session with a different" in result["instructions"] and world.mints == [1]
+    with pytest.raises(ValueError, match="belongs to a session with a different"):
+        run(world.server.list_events)
 
 
 def test_a_tool_call_behind_an_unconfirmed_sign_in_does_not_ask_for_a_new_one(

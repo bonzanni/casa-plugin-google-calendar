@@ -13,7 +13,7 @@ def test_manifest_declares_the_callback_and_no_stale_protected_tool():
     assert manifest["casa"]["callbacks"] == [{"name": "oauth"}]
     names = [t["name"] for t in manifest["casa"]["protectedTools"]]
     assert "google_calendar_auth_collect" not in names        # must stay unprotected
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
 
 
 # ── casa.resultContract — Casa >= 0.290.0 refuses undeclared tools ──

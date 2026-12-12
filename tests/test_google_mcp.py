@@ -607,6 +607,18 @@ def test_scope_miss_picks_up_newer_durable_grant(google, endpoint, tmp_path):
     assert google.calls()[0]["auth"] == f"Bearer {endpoint.minted[-1]}"
 
 
+def test_scope_miss_ignores_a_newer_grant_of_another_session(google, endpoint, tmp_path):
+    """The new client's sign-in, finished while this session's tool runs: this
+    session's client cannot refresh it."""
+    stale = _auth(tmp_path, _legacy())
+    stale.store.write_active(_full(rt="rt-new", generation=20.0))
+    path = tmp_path / "oauth_token.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), owner={"address": USER, "client": "client-new"})))
+    with pytest.raises(GoogleSignInNeeded):
+        run(GoogleMcp(stale.google_grant, url=google.url).call("list_events", {}))
+    assert stale.active_token == "rt-legacy" and endpoint.bodies == [] and google.requests == []
+
+
 def test_scope_miss_ignores_an_older_durable_grant(google, endpoint, tmp_path):
     stale = _auth(tmp_path, Credential(refresh_token="rt-legacy", flow="a" * 64,
                                        generation=30.0, account=USER, scopes=()))

@@ -1,11 +1,11 @@
 import contextlib
-import functools
 import json
 import secrets
 import os
 import sys
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -22,34 +22,47 @@ import helpers  # noqa: E402  (needs the two paths above)
 
 
 @pytest.fixture(autouse=True)
-def revoke_stub(monkeypatch):
-    """No test reaches Google's revoke endpoint: `auth_flow.revoke_token` is
-    replaced for every test by a stub that records each token and answers
-    `("revoked", "")`."""
-    import auth_flow
+def revokes(monkeypatch):
+    """No test reaches Google, and nothing asks Google to revoke a token (#3).
 
-    def stub(token, timeout=15.0):
-        stub.calls.append(token)
-        return "revoked", ""
+    `urllib.request.urlopen` is replaced for every test. A request to any
+    revoke endpoint is recorded here, answered 200 and never sent; any other
+    request raises. Either fails the test at teardown, also when the code
+    under test caught the error; a test that needs the revoke list asserts on
+    it itself. A test that patches urlopen for its own call replaces this."""
+    seen, other = [], []
 
-    stub.calls = []
-    stub.replaced = auth_flow.revoke_token
-    monkeypatch.setattr(auth_flow, "revoke_token", stub)
-    return stub
+    class _Ok:
+        status = 200
 
+        def __enter__(self):
+            return self
 
-@pytest.fixture
-def real_revoke_token(revoke_stub):
-    """The function `revoke_stub` replaced, for the tests of it."""
-    return revoke_stub.replaced
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b""
+
+    def urlopen(req, *args, **kwargs):
+        url = str(getattr(req, "full_url", req))
+        if urllib.parse.urlsplit(url).path.rstrip("/").endswith("/revoke"):
+            seen.append(url)
+            return _Ok()
+        other.append(url)
+        raise AssertionError(f"a test reached the network: {url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    yield seen
+    assert seen == [], f"asked Google to revoke a token {len(seen)} time(s)"
+    assert other == [], f"reached the network: {other}"
 
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The sign-in world: a real CalendarAuth and TokenStore on a temporary
     data directory, the real CasaCallback over a temporary spool, and stand-ins
-    for the three things Google does (name a token's account, exchange a code,
-    revoke a token)."""
+    for the two things Google does (name a token's account, exchange a code)."""
     import auth
     import auth_flow
     import casa_callback
@@ -76,15 +89,6 @@ def world(tmp_path, monkeypatch):
 
         def works(self, token) -> bool:
             return token in self._account
-
-        def revoke(self, token) -> bool:
-            """End every token of this token's account, as revoking one token
-            of a grant does. False when the token no longer works."""
-            if token not in self._account:
-                return False
-            account = self._account[token]
-            self._account = {t: a for t, a in self._account.items() if a != account}
-            return True
 
         def refresh_and_verify(self, token):
             self.identity_calls.append(token)
@@ -122,27 +126,6 @@ def world(tmp_path, monkeypatch):
             self._google.issue(token, account)
             return {"refresh_token": token, "access_token": "at", "scope": " ".join(scopes)}
 
-    class _Revoke:
-        """Google's revoke endpoint, with `auth_flow.revoke_token`'s answers."""
-
-        def __init__(self, google):
-            self._google = google
-            self.calls = []
-            self.answers = []
-            self.result = None                # "failed": every revoke fails
-            self.fails = set()                # the tokens whose revoke fails
-
-        def __call__(self, token, timeout=15.0):
-            self.calls.append(token)
-            if self.result == "failed" or token in self.fails:
-                answer = ("failed", "could not reach Google")
-            elif self._google.revoke(token):
-                answer = ("revoked", "")
-            else:
-                answer = ("already_invalid", "")
-            self.answers.append(answer[0])
-            return answer
-
     calls = []
 
     class _Callback(casa_callback.CasaCallback):
@@ -162,7 +145,6 @@ def world(tmp_path, monkeypatch):
         def __init__(self):
             self.google = _Google()
             self.exchange = _Exchange(self.google)
-            self.revoke = _Revoke(self.google)
             self.spool = tmp_path / "spool" / "gmail"       # `gmail` is good_payload's spool directory
             self._minted_ts = 0.0
             (tmp_path / "plugin").mkdir()
@@ -203,18 +185,21 @@ def world(tmp_path, monkeypatch):
             self.auth = fresh
 
         def attempt(self, h, *, epoch=CURRENT, token=None, account=OP, scopes=FULL,
-                    awaiting=False, claimed=False, query=None) -> dict:
+                    awaiting=False, claimed=False, query=None, owner=None) -> dict:
             """Write the attempt as Casa's attempts pass would and, unless
             `awaiting`, its result as Casa's callback handler does
             (callback_http.py:600-607). The code `code-<h>` yields `token` for
-            `account`."""
+            `account`. `owner` is the session the link was minted by, as
+            start() writes it ({"address", "client"}, either part optional);
+            None writes none, as a link from 0.1.0."""
             if epoch is CURRENT:
                 epoch = self.store.epoch()
             self._minted_ts = minted_ts = max(self._minted_ts + 1.0, time.time())
             write_attempt(
                 self.spool, h, minted_ts=minted_ts,
                 status="awaiting_redirect" if awaiting else "result_ready", claimed=False,
-                meta=None if epoch is None else {"kind": "google-calendar-oauth", "v": 1, "epoch": epoch})
+                meta=None if epoch is None else {"kind": "google-calendar-oauth", "v": 1, "epoch": epoch,
+                                                 **({"owner": owner} if owner else {})})
             if not awaiting:
                 query = [["code", f"code-{h}"]] if query is None else query
                 results = self.spool / "results"
@@ -241,7 +226,7 @@ def world(tmp_path, monkeypatch):
 
         def connect(self, token, account=OP) -> dict:
             self.attempt(f"h-{token}", token=token, account=account)
-            return auth_flow.collect_pass(self.auth, self.cb, revoke=self.revoke)
+            return auth_flow.collect_pass(self.auth, self.cb)
 
         def stage(self, token="rt-staged", account=OP, scopes=FULL, age=0.0):
             self.google.issue(token, account)
@@ -249,15 +234,11 @@ def world(tmp_path, monkeypatch):
             path = self.store.dir / token_store.STAGED_NAME
             path.write_text(json.dumps(dict(json.loads(path.read_text()), staged_ts=time.time() - age)))
 
-        def withdrawn(self):
-            return [entry["token"] for entry in self.store.withdrawals()]
-
         @contextlib.contextmanager
         def unreadable(self, slot):
             """While open, reading that file fails as a file the process may
             not read does; the file is untouched."""
-            name = {"active": token_store.ACTIVE_NAME, "staged": token_store.STAGED_NAME,
-                    "withdraw": token_store.WITHDRAW_NAME}[slot]
+            name = {"active": token_store.ACTIVE_NAME, "staged": token_store.STAGED_NAME}[slot]
             real_text, real_bytes = Path.read_text, Path.read_bytes
 
             def read_text(path, *args, **kwargs):
@@ -300,7 +281,6 @@ def server_world(tmp_path, monkeypatch):
             self.google = helpers.FakeGoogle()
             self.google_builds = 0
             self.mints = []
-            self.revoked = []
             self.broker = helpers._Broker()
             self._generation = 0.0
             self.auth = self._auth()
@@ -316,8 +296,8 @@ def server_world(tmp_path, monkeypatch):
             monkeypatch.setattr(server, "_cb", self.cb)
             monkeypatch.setattr(server, "_flow_start", self._start)
             monkeypatch.setattr(server, "_deposit_link", self.broker)
-            monkeypatch.setattr(server, "_flow_recover", functools.partial(auth_flow.recover, revoke=self._revoke))
-            monkeypatch.setattr(server, "_flow_collect", functools.partial(auth_flow.collect_pass, revoke=self._revoke))
+            monkeypatch.setattr(server, "_flow_recover", auth_flow.recover)
+            monkeypatch.setattr(server, "_flow_collect", auth_flow.collect_pass)
 
         def _auth(self):
             fresh = auth.CalendarAuth(str(tmp_path))
@@ -334,10 +314,6 @@ def server_world(tmp_path, monkeypatch):
         def _start(self, auth_, cb):
             self.mints.append(1)
             return {"auth_url": helpers.GOOGLE_URL, "redirect_uri": helpers.REDIRECT_URI, "instructions": "open it"}
-
-        def _revoke(self, token, timeout=15.0):
-            self.revoked.append(token)
-            return "revoked", ""
 
         def active(self, account=helpers.OP, token="rt-1", scopes=tuple(auth.SCOPES)):
             """An active credential on disk, in the current epoch, newer than the last."""
