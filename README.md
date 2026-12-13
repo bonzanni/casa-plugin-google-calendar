@@ -117,6 +117,17 @@ Updating the plugin on a working system does not disturb the connection, and doe
 
 Casa runs `setup_google_calendar` after an update, and on an install whose stored grant carries all six scopes it answers `already_connected` with the connected account and makes no link, so that line is the confirmation. It can be run at any time, takes no arguments and changes nothing when there is nothing to change.
 
+#### Updating to 0.3.0
+
+0.3.0 takes a newer version of the shared sign-in library (0.2.0). The sign-in files are kept in the same format, so **an install connected with 0.2.0 stays connected, and no new sign-in is needed.** End every session that has the plugin loaded (a running session keeps the old version's code), update the plugin, and start a session: `setup_google_calendar`, which Casa runs after the update, answers `already_connected`.
+
+What 0.3.0 does differently:
+
+- **A write whose answer from Google settles nothing** (one that is neither a result nor says the request was not run, such as an internal error of Google's server) answers `status` `unconfirmed`: Google may have made the change, so read the entry before trying again. Before, it was reported as Google refusing the call, and trying such a write again could make the change twice. An answer saying Google did not run the request is still a refusal.
+- **A write is judged by Google's last answer.** When Google's confirmation question came in a form the plugin could not read, the write was reported as `unconfirmed` whatever Google answered next. Now, once the question is answered, a token Google refuses is refreshed and the write sent once more, Google's request limit says so, a server that is unavailable or does not answer says that nothing confirms whether the change was made, and a refusal is a refusal.
+- **A tool's error never shows the access token of the call.** Where Google quotes it, the agent reads `<Google access token>` in its place.
+- **An error of the sign-in no longer carries the error it came from**, so a traceback in the server's log shows the plugin's sentence alone, not the answer of Google's token endpoint that a failed refresh can hold.
+
 #### Updating to 0.2.0
 
 0.2.0 takes its sign-in from a library it shares with the other Casa plugins for Google (`server/casa_google_signin/`), and keeps the sign-in files in that library's format. **It does not read the files an earlier version wrote, so the update needs one new sign-in.** In order:
