@@ -1,9 +1,10 @@
 """What 0.3.0 does differently from 0.2.0, as the agent reads it.
 
-0.3.0 takes release 0.2.0 of the sign-in library. Two of its changes reach
-the answers of this plugin's tools: which answers of Google's Calendar MCP
-server leave a write unconfirmed, and how a write is judged when Google's
-confirmation prompt came framed in a way 0.2.0 could not read. Each test
+0.3.0 takes release 0.2.0 of the sign-in library. Its changes reach the
+answers of this plugin's tools: which answers of Google's Calendar MCP
+server leave a write unconfirmed, how a write is judged when Google's
+confirmation prompt came framed in a way 0.2.0 could not read, and what an
+error the agent reads holds and carries with it. Each test
 calls a served tool, as the agent does, over the real sign-in code and the
 library's real client for Google's MCP server. Google's Calendar MCP server
 is a stand-in on this machine that answers at the HTTP level: the event
@@ -18,6 +19,7 @@ import json
 import socket
 import threading
 import time
+import traceback
 
 import anyio
 import pytest
@@ -56,8 +58,10 @@ class CalendarEndpoint:
     answer. A writing tool's first call gets a confirmation prompt (an event
     stream whose lines end in `prompt_eol`); the call that answers it gets
     the next of `then` (called with the call's bearer token), or, when none
-    is left, the change made and its recorded answer. `requests` lists every POST as (Mcp-Method, tool,
-    whether it carried the answer to a prompt)."""
+    is left, the change made and its recorded answer. While `refused_reads`
+    is above zero, a reading tool's call is refused for its token (HTTP 401),
+    and the count goes down by one. `requests` lists every POST as
+    (Mcp-Method, tool, whether it carried the answer to a prompt)."""
 
     def __init__(self):
         self.reset()
@@ -66,6 +70,7 @@ class CalendarEndpoint:
         self.google = FakeGoogleMcp()
         self.prompt_eol = "\r\n"
         self.then = []
+        self.refused_reads = 0
         self.requests = []
         self.made = []                  # the writes Google carried out
 
@@ -101,6 +106,10 @@ class CalendarEndpoint:
         if method != "tools/call":
             return await _send(send, 200, _rpc(rid, result={}))
         if tool not in FakeGoogleMcp.WRITING:
+            if self.refused_reads:
+                self.refused_reads -= 1
+                return await _send(send, 401, _rpc(rid, error={
+                    "code": -32001, "message": "Request had invalid authentication credentials."}))
             return await _send(send, 200, _completed(rid, self._answer(tool, params)))
         if not answers:
             return await _send(send, 200, _sse(_prompt(rid), self.prompt_eol), "text/event-stream")
@@ -359,3 +368,41 @@ def test_googles_refusal_that_quotes_the_token_reaches_the_agent_without_it(goog
     google.then = [refusal_quoting_the_token(403)]
     assert agent_is_told(google, "create_event") == T.mcp_tool_refused.format(
         tool="create_event", status=403, detail="Token <Google access token> may not do this")
+
+
+# ── An error of the sign-in carries nothing with it ─────────────────────────
+
+class _TokenAnswer:
+    """An answer of Google's token endpoint, as google-auth's transport hands it over."""
+
+    def __init__(self, status: int, payload: dict):
+        self.status, self.data, self.headers = status, json.dumps(payload).encode(), {}
+
+
+def test_a_refresh_google_auth_would_not_take_reaches_the_agent_alone(google, monkeypatch):
+    """Google refused the access token of a read, and the token endpoint
+    answered the refresh that followed with new tokens under HTTP 201, which
+    google-auth does not take: its error holds that answer, the tokens
+    included. 0.2.0 raised the sign-in's error from it, so a traceback of
+    the error the agent reads printed the tokens. The agent reads that the
+    sign-in could not be refreshed, as before; now the sign-in's error has
+    no cause and no context, and nothing in the error or its traceback holds
+    a token."""
+    fresh = {"access_token": "at-not-taken", "refresh_token": "rt-not-taken"}
+    for token in fresh.values():
+        google.world.leak_guard.remember(token)
+    monkeypatch.setattr(google.world.google, "_refresh", lambda body: _TokenAnswer(
+        201, {**fresh, "expires_in": 3600, "token_type": "Bearer"}))
+    google.refused_reads = 1
+    with pytest.raises(ToolError) as told:
+        run(server.mcp.call_tool, name="list_events", arguments=CALENDAR_CALLS["list_events"])
+    assert str(told.value) == "Error executing tool list_events: " + T.mcp_refresh_later.format(
+        detail="the token endpoint's answer (201) could not be taken as a refreshed grant (RefreshError)")
+    raised = told.value.__cause__                   # what the plugin's tool raised, from the sign-in's error
+    assert type(raised) is ToolError
+    signin_error = raised.__cause__
+    assert type(signin_error).__name__ == "GoogleUnavailable"
+    assert signin_error.__cause__ is None and signin_error.__suppress_context__
+    google.world.leak_guard.check(told.value, "".join(traceback.format_exception(told.value)))
+    calls = [tool for method, tool, _ in google.requests if method == "tools/call"]
+    assert len(calls) == 1 and google.refused_reads == 0    # refused once; nothing sent after the refresh
