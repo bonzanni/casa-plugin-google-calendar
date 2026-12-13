@@ -55,8 +55,8 @@ class CalendarEndpoint:
     """Answers each POST of the client. A reading tool gets its recorded
     answer. A writing tool's first call gets a confirmation prompt (an event
     stream whose lines end in `prompt_eol`); the call that answers it gets
-    the next of `then`, or, when none is left, the change made and its
-    recorded answer. `requests` lists every POST as (Mcp-Method, tool,
+    the next of `then` (called with the call's bearer token), or, when none
+    is left, the change made and its recorded answer. `requests` lists every POST as (Mcp-Method, tool,
     whether it carried the answer to a prompt)."""
 
     def __init__(self):
@@ -93,6 +93,7 @@ class CalendarEndpoint:
         payload = json.loads(body) if body else {}
         method, params, rid = headers.get("mcp-method"), payload.get("params") or {}, payload.get("id")
         tool, answers = params.get("name"), bool(params.get("inputResponses"))
+        bearer = headers.get("authorization", "").removeprefix("Bearer ")
         self.requests.append((method, tool, answers))
         if method == "tools/list":
             return await _send(send, 200, _rpc(rid, result={
@@ -104,7 +105,7 @@ class CalendarEndpoint:
         if not answers:
             return await _send(send, 200, _sse(_prompt(rid), self.prompt_eol), "text/event-stream")
         if self.then:
-            return await self.then.pop(0)(send, rid)
+            return await self.then.pop(0)(send, rid, bearer)
         self.made.append(tool)
         return await _send(send, 200, _completed(rid, self._answer(tool, params)))
 
@@ -144,12 +145,19 @@ async def _send(send, status: int, body: bytes, content_type: str = "application
 def answer(status: int, **member):
     """What Google answers the call that gave the confirmation: `status`,
     with the JSON-RPC `member`s when given, else an empty object."""
-    async def respond(send, rid):
+    async def respond(send, rid, bearer):
         await _send(send, status, _rpc(rid, **member) if member else b"{}")
     return respond
 
 
-async def no_answer(send, rid):
+def refusal_quoting_the_token(status: int):
+    """Google refuses the confirmed call, and its reason quotes the bearer token it was sent."""
+    async def respond(send, rid, bearer):
+        await _send(send, status, _rpc(rid, error={"code": -32001, "message": f"Token {bearer} may not do this"}))
+    return respond
+
+
+async def no_answer(send, rid, bearer):
     """Google never answers the call that gave the confirmation."""
     await anyio.sleep(TIMEOUT_S * 3)
     try:
@@ -197,18 +205,23 @@ def google(_endpoint, make_signin_world, monkeypatch):
     return _endpoint
 
 
-def agent_reads(tool: str) -> dict:
-    """The served tool's answer to its call in CALENDAR_CALLS, as the agent reads it."""
+def agent_reads(google, tool: str) -> dict:
+    """The served tool's answer to its call in CALENDAR_CALLS, as the agent
+    reads it. It holds no token the sign-in world issued."""
     result = run(server.mcp.call_tool, name=tool, arguments=CALENDAR_CALLS[tool])
+    google.world.leak_guard.check(result)
     assert not result.is_error
     [content] = result.content
     return json.loads(content.text)
 
 
-def agent_is_told(tool: str) -> str:
-    """The error the served tool raises for its call in CALENDAR_CALLS, as the agent reads it."""
+def agent_is_told(google, tool: str) -> str:
+    """The error the served tool raises for its call in CALENDAR_CALLS, as the
+    agent reads it. Neither it nor what it was raised from holds a token the
+    sign-in world issued."""
     with pytest.raises(ToolError) as told:
         run(server.mcp.call_tool, name=tool, arguments=CALENDAR_CALLS[tool])
+    google.world.leak_guard.check(told.value)
     prefix = f"Error executing tool {tool}: "
     assert str(told.value).startswith(prefix)
     return str(told.value)[len(prefix):]
@@ -243,7 +256,7 @@ def test_a_write_whose_answer_settles_nothing_may_have_been_made(google, tool, s
     that tries a refused write again can make the change twice. Now the
     write may have been made: the agent is told to read the entry first."""
     google.then = [answer(200, **SETTLES_NOTHING[said])]
-    assert agent_reads(tool) == unconfirmed(tool)
+    assert agent_reads(google, tool) == unconfirmed(tool)
     assert google.answered(WRITING[tool][0]) == 1           # asked once, never again
     assert google.made == []
 
@@ -258,7 +271,7 @@ def test_a_write_google_says_it_did_not_run_is_still_a_refusal(google, code):
     refusal, as in 0.2.0: nothing was made, and the agent reads Google's
     reason."""
     google.then = [answer(200, error={"code": code, "message": NOT_RUN[code]})]
-    assert agent_is_told("create_event") == T.mcp_tool_refused.format(
+    assert agent_is_told(google, "create_event") == T.mcp_tool_refused.format(
         tool="create_event", status=200, detail=NOT_RUN[code])
     assert google.answered("create_event") == 1
 
@@ -273,61 +286,76 @@ def test_a_write_google_says_it_did_not_run_is_still_a_refusal(google, code):
 @pytest.fixture
 def bare_cr_prompt(google):
     google.prompt_eol = "\r"
-    return google
 
 
-def test_a_write_refused_for_its_token_is_retried_with_a_new_one(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_refused_for_its_token_is_retried_with_a_new_one(google):
     """Google answered 401 to the confirmed call. 0.2.0 told the agent the
     change may have been made. The token is refreshed and the call made
     once more, and the agent reads the change made."""
-    google = bare_cr_prompt
     google.then = [answer(401, result={"content": [{"type": "text", "text": "Request had invalid authentication "
                                                     "credentials."}], "isError": True, "resultType": "complete"})]
-    out = agent_reads("create_event")
+    out = agent_reads(google, "create_event")
     assert out["status"] == "done" and (out["after"]["id"], out["after"]["summary"]) == ("made1", "Dentist")
     assert google.answered("create_event") == 2 and google.made == ["create_event"]
     assert len(google.world.google.refreshes) == 2           # the first token, and the one after the 401
 
 
-def test_a_write_over_googles_request_limit_says_so(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_over_googles_request_limit_says_so(google):
     """Google answered 429. 0.2.0 told the agent the change may have been
     made; the agent now reads that the request limit was reached."""
-    bare_cr_prompt.then = [answer(429)]
-    assert agent_is_told("create_event") == T.mcp_quota
-    assert bare_cr_prompt.answered("create_event") == 1
+    google.then = [answer(429)]
+    assert agent_is_told(google, "create_event") == T.mcp_quota
+    assert google.answered("create_event") == 1
 
 
-def test_a_write_google_could_not_serve_says_what_to_check(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_google_could_not_serve_says_what_to_check(google):
     """Google answered 503. 0.2.0 told the agent the change may have been
     made; the agent now reads that Google's server is unavailable, and that
     nothing confirms whether the change was made."""
-    bare_cr_prompt.then = [answer(503)]
-    assert agent_is_told("create_event") == T.mcp_unavailable.format(status=503) + " " + CHECK
-    assert bare_cr_prompt.answered("create_event") == 1
+    google.then = [answer(503)]
+    assert agent_is_told(google, "create_event") == T.mcp_unavailable.format(status=503) + " " + CHECK
+    assert google.answered("create_event") == 1
 
 
-def test_a_write_google_refused_is_a_refusal(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_google_refused_is_a_refusal(google):
     """Google answered 403 with its reason. 0.2.0 told the agent the change
     may have been made; the agent now reads Google's refusal."""
-    bare_cr_prompt.then = [answer(403, error={"code": -32001, "message": "The caller does not have permission"})]
-    assert agent_is_told("create_event") == T.mcp_tool_refused.format(
+    google.then = [answer(403, error={"code": -32001, "message": "The caller does not have permission"})]
+    assert agent_is_told(google, "create_event") == T.mcp_tool_refused.format(
         tool="create_event", status=403, detail="The caller does not have permission")
-    assert bare_cr_prompt.answered("create_event") == 1
+    assert google.answered("create_event") == 1
 
 
-def test_a_write_google_never_answered_says_what_to_check(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_google_never_answered_says_what_to_check(google):
     """Google never answered the confirmed call. 0.2.0 told the agent the
     change may have been made; the agent now reads that Google did not
     answer, and that nothing confirms whether the change was made."""
-    bare_cr_prompt.then = [no_answer]
-    told = agent_is_told("create_event")
+    google.then = [no_answer]
+    told = agent_is_told(google, "create_event")
     opening, closing = T.mcp_no_answer.split("{detail}")
     assert told.startswith(opening) and told.endswith(closing + " " + CHECK)
-    assert bare_cr_prompt.answered("create_event") == 1
+    assert google.answered("create_event") == 1
 
 
-def test_a_write_google_made_after_such_a_prompt_is_done(bare_cr_prompt):
+@pytest.mark.usefixtures("bare_cr_prompt")
+def test_a_write_google_made_after_such_a_prompt_is_done(google):
     """The change made, as in 0.2.0."""
-    out = agent_reads("create_event")
+    out = agent_reads(google, "create_event")
     assert out["status"] == "done" and (out["after"]["id"], out["after"]["summary"]) == ("made1", "Dentist")
-    assert bare_cr_prompt.made == ["create_event"]
+    assert google.made == ["create_event"]
+
+
+# ── The bearer token never reaches the agent ────────────────────────────────
+
+def test_googles_refusal_that_quotes_the_token_reaches_the_agent_without_it(google):
+    """Google's reason for a refusal quotes the access token of the call.
+    0.2.0 passed it on to the agent as Google wrote it; the agent now reads
+    the reason with the token replaced."""
+    google.then = [refusal_quoting_the_token(403)]
+    assert agent_is_told(google, "create_event") == T.mcp_tool_refused.format(
+        tool="create_event", status=403, detail="Token <Google access token> may not do this")

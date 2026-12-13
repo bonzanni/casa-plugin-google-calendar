@@ -23,6 +23,14 @@ import helpers  # noqa: E402  (needs the two paths above)
 from casa_google_signin.testing.fixtures import *  # noqa: E402,F401,F403
 
 
+@pytest.fixture(autouse=True)
+def no_leaks(leak_guard):
+    """Every test runs under the library's leak guard: a token the test's
+    Google issued, or one the test registered, in a log record or in the
+    output pytest captured fails it."""
+    yield
+
+
 class ServerWorld:
     """The server module as one process of the library's sign-in world.
 
