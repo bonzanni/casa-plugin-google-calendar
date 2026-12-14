@@ -118,7 +118,10 @@ def test_readme_names_the_changes_of_0_3_1_and_asks_for_no_new_sign_in():
     for phrase in ("stays connected, and no new sign-in is needed", "answers `already_connected`",
                    "Nothing on disk changes", "`status` `unconfirmed`", "read the entry before trying again",
                    "only looks like a finished result", "no longer reported as refused, or as over Google's "
-                   "request limit", "**A write is sent to Google once.**", "**Redirects are not followed.**"):
+                   "request limit", "an HTTP 429, and an error result whose text names it, are still the request limit",
+                   "**A write is sent to Google once.**", "That error no longer has the write sent again",
+                   "only to answer Google's confirmation question or to post back the state Google asked for",
+                   "unless Google had said the write may be under way", "**Redirects are not followed.**"):
         assert phrase in section, phrase
     for asks in ("needs one new sign-in", "sign in again", "grant access", "hands over a link"):
         assert asks not in section, asks
