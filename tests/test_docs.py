@@ -108,6 +108,25 @@ def test_readme_names_the_changes_of_0_3_0_and_asks_for_no_new_sign_in():
     assert "the update to 0.2.0 is the one exception" in README       # the only update that needs a new sign-in
 
 
+def test_readme_names_the_changes_of_0_3_1_and_asks_for_no_new_sign_in():
+    """Each change of behaviour in 0.3.1 has its sentence under "Updating to
+    0.3.1"; `tests/test_changed_in_0_3_1.py` holds the tests. Nothing on disk
+    changes, so the update needs no new sign-in and the section asks for
+    none."""
+    start = README.index("#### Updating to 0.3.1")
+    section = README[start:README.index("#### Updating to 0.3.0", start)]
+    for phrase in ("stays connected, and no new sign-in is needed", "answers `already_connected`",
+                   "Nothing on disk changes", "`status` `unconfirmed`", "read the entry before trying again",
+                   "only looks like a finished result", "no longer reported as refused, or as over Google's "
+                   "request limit", "an HTTP 429, and an error result whose text names it, are still the request limit",
+                   "**A write is sent to Google once.**", "That error no longer has the write sent again",
+                   "only to answer Google's confirmation question or to post back the state Google asked for",
+                   "unless Google had said the write may be under way", "**Redirects are not followed.**"):
+        assert phrase in section, phrase
+    for asks in ("needs one new sign-in", "sign in again", "grant access", "hands over a link"):
+        assert asks not in section, asks
+
+
 def test_no_real_addresses_in_docs_or_fixtures():
     texts = [README, SKILL]
     for path in (ROOT / "tests" / "fixtures").rglob("*.json"):

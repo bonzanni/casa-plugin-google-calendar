@@ -25,6 +25,7 @@ import anyio
 import pytest
 import uvicorn
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import HEADER_MISMATCH
 
 import server
 from google_shape import annotate_event
@@ -60,8 +61,12 @@ class CalendarEndpoint:
     the next of `then` (called with the call's bearer token), or, when none
     is left, the change made and its recorded answer. While `refused_reads`
     is above zero, a reading tool's call is refused for its token (HTTP 401),
-    and the count goes down by one. `requests` lists every POST as
-    (Mcp-Method, tool, whether it carried the answer to a prompt)."""
+    and the count goes down by one. `made_answer(rid, answer)` is the body
+    of Google's answer to a write it made (a completed result by default).
+    While `mismatched_lists` is above zero and a write was made, a tools/list
+    is answered with a header-mismatch error, and the count goes down by one.
+    `requests` lists every POST as (Mcp-Method, tool, whether it carried the
+    answer to a prompt)."""
 
     def __init__(self):
         self.reset()
@@ -71,6 +76,8 @@ class CalendarEndpoint:
         self.prompt_eol = "\r\n"
         self.then = []
         self.refused_reads = 0
+        self.made_answer = _completed
+        self.mismatched_lists = 0
         self.requests = []
         self.made = []                  # the writes Google carried out
 
@@ -100,6 +107,10 @@ class CalendarEndpoint:
         tool, answers = params.get("name"), bool(params.get("inputResponses"))
         bearer = headers.get("authorization", "").removeprefix("Bearer ")
         self.requests.append((method, tool, answers))
+        if method == "tools/list" and self.mismatched_lists and self.made:
+            self.mismatched_lists -= 1
+            return await _send(send, 400, _rpc(rid, error={
+                "code": HEADER_MISMATCH, "message": "Mcp-Method header does not match the body"}))
         if method == "tools/list":
             return await _send(send, 200, _rpc(rid, result={
                 "tools": load("tools_list")["tools"], "resultType": "complete", "ttlMs": 0, "cacheScope": "private"}))
@@ -116,7 +127,7 @@ class CalendarEndpoint:
         if self.then:
             return await self.then.pop(0)(send, rid, bearer)
         self.made.append(tool)
-        return await _send(send, 200, _completed(rid, self._answer(tool, params)))
+        return await _send(send, 200, self.made_answer(rid, self._answer(tool, params)))
 
     def _answer(self, tool: str, params: dict) -> dict:
         return getattr(self.google, f"_{tool}")(params.get("arguments") or {})

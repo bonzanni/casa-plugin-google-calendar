@@ -117,6 +117,16 @@ Updating the plugin on a working system does not disturb the connection, and doe
 
 Casa runs `setup_google_calendar` after an update, and on an install whose stored grant carries all six scopes it answers `already_connected` with the connected account and makes no link, so that line is the confirmation. It can be run at any time, takes no arguments and changes nothing when there is nothing to change.
 
+#### Updating to 0.3.1
+
+0.3.1 takes a newer version of the shared sign-in library (0.3.0). Nothing on disk changes, so **an install connected with 0.3.0 stays connected, and no new sign-in is needed.** End every session that has the plugin loaded (a running session keeps the old version's code), update the plugin, and start a session: `setup_google_calendar`, which Casa runs after the update, answers `already_connected`.
+
+What 0.3.1 does differently:
+
+- **More writes whose answer from Google settles nothing answer `status` `unconfirmed`**: Google may have made the change, so read the entry before trying again. That is now also the answer when Google's reply only looks like a finished result (its error flag is not a true or false value, or an error member stands beside it), when a JSON-RPC error from Google that does not say the request was not run merely quotes the name of its request limit (as an internal error can, echoing what was written; an HTTP 429, and an error result whose text names it, are still the request limit), and when anything but a finished result follows Google's word that it may still be finishing the change. Such a write is no longer reported as refused, or as over Google's request limit, once it may have run. Before, some of these read as done and some as a refusal, and trying such a write again could make the change twice.
+- **A write is sent to Google once.** Google's client library could send a confirmed write a second time on its own after a header-mismatch error, also one answered to the tool listing that checks the write's result; the change could then be made twice. That error no longer has the write sent again. A write is now posted again only to answer Google's confirmation question or to post back the state Google asked for; a token Google refused still starts the call over with a fresh one, as before, unless Google had said the write may be under way.
+- **Redirects are not followed.** A redirect is Google's last answer to the call, and is judged as any other answer: for a write that nothing else settles, `unconfirmed`.
+
 #### Updating to 0.3.0
 
 0.3.0 takes a newer version of the shared sign-in library (0.2.0). The sign-in files are kept in the same format, so **an install connected with 0.2.0 stays connected, and no new sign-in is needed.** End every session that has the plugin loaded (a running session keeps the old version's code), update the plugin, and start a session: `setup_google_calendar`, which Casa runs after the update, answers `already_connected`.
